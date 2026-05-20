@@ -1,11 +1,11 @@
 {
   "expo": {
-    "name": "groupai2",
-    "slug": "groupai2",
+    "name": "Myndra",
+    "slug": "myndra",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "groupai2",
+    "scheme": "myndra",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "splash": {
@@ -34,6 +34,19 @@
     ],
     "experiments": {
       "typedRoutes": true
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "cbbc6f09-d925-482c-a090-ee7637765530"
+      }
+    },
+    "owner": "fridalundb",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/cbbc6f09-d925-482c-a090-ee7637765530"
     }
   }
 }
