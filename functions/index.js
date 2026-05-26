@@ -1,23 +1,28 @@
-const { onDocumentCreated } = require('firebase-functions/v2/firestore');
-const { initializeApp } = require('firebase-admin/app');
-const { getFirestore } = require('firebase-admin/firestore');
+const functions = require('firebase-functions');
+const admin = require('firebase-admin');
 
-initializeApp();
-const db = getFirestore();
+admin.initializeApp();
+const db = admin.firestore();
 
 // Triggar vid nytt meddelande i gruppchatten
-exports.sendChatPushNotification = onDocumentCreated(
-  'projects/{projectId}/messages/{messageId}',
-  async (event) => {
-    const { projectId } = event.params;
-    const message = event.data.data();
+exports.sendChatPushNotification = functions.firestore
+  .document('projects/{projectId}/messages/{messageId}')
+  .onCreate(async (snap, context) => {
+    const { projectId } = context.params;
+    const message = snap.data();
     const senderId = message.senderId;
     const senderName = message.senderName;
     const text = message.text;
 
+    // Ignorera systemmeddelanden
+    if (senderId === 'system' || message.isSystem) {
+      console.log('[Push] System message, skipping');
+      return;
+    }
+
     console.log(`[Push] New message in project ${projectId} from ${senderName}`);
 
-    // Hämta projektets medlemmar
+    // Hämta projektets medlemmar och titel
     const projectDoc = await db.collection('projects').doc(projectId).get();
     if (!projectDoc.exists) {
       console.log('[Push] Project not found');
@@ -31,6 +36,7 @@ exports.sendChatPushNotification = onDocumentCreated(
     }
 
     const members = projectData.members || [];
+    const projectTitle = projectData.title || 'Nytt meddelande';
 
     // Hämta push tokens för alla medlemmar utom avsändaren
     const tokens = [];
@@ -55,8 +61,8 @@ exports.sendChatPushNotification = onDocumentCreated(
     const messages = tokens.map(token => ({
       to: token,
       sound: 'default',
-      title: `💬 ${senderName}`,
-      body: text.length > 100 ? text.substring(0, 100) + '...' : text,
+      title: projectTitle,
+      body: `${senderName}: ${text.length > 100 ? text.substring(0, 100) + '...' : text}`,
       data: { projectId, type: 'chat' },
     }));
 
@@ -76,5 +82,4 @@ exports.sendChatPushNotification = onDocumentCreated(
     } catch (error) {
       console.error('[Push] Error sending push notifications:', error);
     }
-  }
-);
+  });

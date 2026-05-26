@@ -6,7 +6,7 @@ export type AITask = {
   id: string;
   title: string;
   description: string;
-  assignedTo: string | null;
+  assignedTo: string[];
   deadline: string;
   priority: 'high' | 'medium' | 'low';
   completed: boolean;
@@ -64,11 +64,12 @@ Om beskrivningen är tillräcklig, svara ENBART med en JSON-array (ingen markdow
 {
   "title": "Uppgiftens titel",
   "description": "Kort beskrivning av vad som ska göras",
-  "assignedTo": "uid för den tilldelade medlemmen (MÅSTE alltid vara ett uid, aldrig null)",
+  "assignedTo": ["uid1", "uid2"],
   "deadline": "YYYY-MM-DD",
   "priority": "high" | "medium" | "low"
 }
 
+assignedTo är en ARRAY med ett eller flera uid:s. Tilldela en person om uppgiften är enkel, eller 2-3 personer om den kräver samarbete (t.ex. research + skrivande, eller presentation som kräver flera). Basera valet på kompletterande styrkor.
 Skapa så många uppgifter som behövs baserat på projektets komplexitet och storlek — varken för få eller för många. Var realistisk med prioritet — max 1-2 uppgifter ska ha "high", de flesta ska vara "medium" eller "low". VARJE medlem MÅSTE tilldelas minst en uppgift. Svara på svenska.`;
 
   const result = await model.generateContent(prompt);
@@ -92,5 +93,7 @@ Skapa så många uppgifter som behövs baserat på projektets komplexitet och st
     ...task,
     id: `task_${Date.now()}_${index}`,
     completed: false,
+    // Säkerställ att assignedTo alltid är en array
+    assignedTo: Array.isArray(task.assignedTo) ? task.assignedTo : task.assignedTo ? [task.assignedTo] : [],
   }));
 }

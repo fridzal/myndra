@@ -5,7 +5,8 @@ import { register } from '@/services/auth';
 import { useColors, spacing, radius, typography } from '@/constants/theme';
 
 export default function RegisterScreen() {
-  const [name, setName] = useState('');
+  const [firstName, setFirstName] = useState('');
+  const [lastName, setLastName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -14,18 +15,29 @@ export default function RegisterScreen() {
   const colors = useColors();
   const styles = createStyles(colors);
 
+  function getDisplayName() {
+    const first = firstName.trim();
+    const last = lastName.trim();
+    if (!last) return first;
+    // Ta första bokstaven i varje efternamn (t.ex. "Lundberg Svensson Mörk" → "LSM")
+    const lastInitials = last.split(/\s+/).map(n => n.charAt(0).toUpperCase()).join('');
+    return `${first} ${lastInitials}`;
+  }
+
   async function handleRegister() {
     setError('');
-    if (!name || !email || !password) {
+    if (!firstName.trim() || !lastName.trim() || !email || !password) {
       setError('Fyll i alla fält.');
       return;
     }
     setLoading(true);
     try {
-      await register(email, password, name);
+      const displayName = getDisplayName();
+      const fullName = `${firstName.trim()} ${lastName.trim()}`;
+      await register(email, password, displayName, fullName);
     } catch (e: any) {
       if (e.code === 'auth/email-already-in-use') {
-        setError('Det finns redan ett konto med den e-postadressen.');
+        setError('Ett konto med den här e-postadressen finns redan. Logga in istället.');
       } else if (e.code === 'auth/weak-password') {
         setError('Lösenordet måste vara minst 6 tecken.');
       } else if (e.code === 'auth/invalid-email') {
@@ -44,13 +56,21 @@ export default function RegisterScreen() {
         <View style={styles.card}>
           <Text style={styles.title}>Skapa konto</Text>
           <Text style={styles.subtitle}>Kom igång med Myndra</Text>
-          <Text style={styles.label}>Namn</Text>
+          <Text style={styles.label}>Förnamn</Text>
           <TextInput
             style={styles.input}
-            placeholder="Ditt namn"
+            placeholder="Förnamn"
             placeholderTextColor={colors.textSecondary}
-            value={name}
-            onChangeText={setName}
+            value={firstName}
+            onChangeText={setFirstName}
+          />
+          <Text style={styles.label}>Efternamn</Text>
+          <TextInput
+            style={styles.input}
+            placeholder="Efternamn"
+            placeholderTextColor={colors.textSecondary}
+            value={lastName}
+            onChangeText={setLastName}
           />
           <Text style={styles.label}>E-post</Text>
           <TextInput
@@ -129,7 +149,7 @@ function createStyles(colors: any) {
   buttonText: { ...typography.button, color: colors.white },
   link: { textAlign: 'center', color: colors.secondary, ...typography.small },
   error: {
-    backgroundColor: '#FDECEA',
+    backgroundColor: colors.error + '15',
     borderRadius: radius.sm,
     padding: spacing.sm,
     marginBottom: spacing.sm,

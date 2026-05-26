@@ -1,7 +1,7 @@
 // Temporary file - will replace overview.tsx
 import { useState } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, TextInput, Modal, KeyboardAvoidingView, Platform
+  View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, TextInput, Modal, KeyboardAvoidingView, Platform, Share
 } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { useCallback } from 'react';
@@ -338,10 +338,16 @@ export default function OverviewScreen() {
   }
 
   function handleShareProject() {
+    if (!project) return;
     setShowMenu(false);
-    setInfoTitle('Dela projekt');
-    setInfoMessage('Denna funktion kommer snart!');
-    setShowInfoDialog(true);
+    const msg = `🎓 Myndra\n\nJag bjuder in dig till projektet "${project.title}"\n\nInbjudningskod: ${project.inviteCode}\n\nLadda ner Myndra och ange koden för att gå med!`;
+    Share.share({ message: msg }).catch(() => {});
+  }
+
+  function handleShareDirect() {
+    if (!project) return;
+    const msg = `🎓 Myndra\n\nJag bjuder in dig till projektet "${project.title}"\n\nInbjudningskod: ${project.inviteCode}\n\nLadda ner Myndra och ange koden för att gå med!`;
+    Share.share({ message: msg }).catch(() => {});
   }
 
   function formatFileSize(bytes: number) {
@@ -406,17 +412,11 @@ export default function OverviewScreen() {
           activeOpacity={1}
           onPress={() => setShowMenu(false)}
         >
-          <TouchableOpacity activeOpacity={1}>
-            <View style={styles.menuModal}>
-              <TouchableOpacity style={styles.menuItem} onPress={handleEditProject}>
-                <Icon icon={Pencil} size={18} color={colors.textPrimary} />
-                <Text style={styles.menuItemText}>Redigera projekt</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity style={styles.menuItem} onPress={handleShareProject}>
-                <Icon icon={Share2} size={18} color={colors.textPrimary} />
-                <Text style={styles.menuItemText}>Dela projekt</Text>
-              </TouchableOpacity>
+          <View style={styles.menuModal}>
+            <TouchableOpacity style={styles.menuItem} onPress={handleEditProject}>
+              <Icon icon={Pencil} size={18} color={colors.textPrimary} />
+              <Text style={styles.menuItemText}>Redigera projekt</Text>
+            </TouchableOpacity>
 
               <View style={styles.menuDivider} />
 
@@ -438,7 +438,6 @@ export default function OverviewScreen() {
                 <Text style={[styles.menuItemText, { textAlign: 'center', flex: 1 }]}>Avbryt</Text>
               </TouchableOpacity>
             </View>
-          </TouchableOpacity>
         </TouchableOpacity>
       </Modal>
 
@@ -596,16 +595,21 @@ export default function OverviewScreen() {
 
       <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
         {/* Tillbaka-knapp */}
-        <TouchableOpacity onPress={() => router.replace('/(tabs)' as any)} style={styles.backButton}>
+        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
           <Icon icon={ArrowLeft} size={20} color={colors.primary} />
         </TouchableOpacity>
 
         {/* Header med titel och meny */}
         <View style={styles.titleRow}>
           <Text style={styles.title}>{project.title}</Text>
-          <TouchableOpacity style={styles.menuButton} onPress={() => setShowMenu(true)}>
-            <Icon icon={EllipsisVertical} size={20} color={colors.textPrimary} />
-          </TouchableOpacity>
+          <View style={{ flexDirection: 'row', gap: 4 }}>
+            <TouchableOpacity style={styles.menuButton} onPress={handleShareDirect}>
+              <Icon icon={Share2} size={20} color={colors.textPrimary} />
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.menuButton} onPress={() => setShowMenu(true)}>
+              <Icon icon={EllipsisVertical} size={20} color={colors.textPrimary} />
+            </TouchableOpacity>
+          </View>
         </View>
         
         {/* Ämne och taggar */}

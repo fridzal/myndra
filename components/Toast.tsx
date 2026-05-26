@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Animated } from 'react-native';
 import Constants from 'expo-constants';
 import { MessageCircle } from 'lucide-react-native';
@@ -16,23 +16,43 @@ type ToastProps = {
 export default function Toast({ message, type = 'info', visible, onHide, onPress, duration = 4000 }: ToastProps) {
   const colors = useColors();
   const [show, setShow] = useState(false);
+  const translateY = useRef(new Animated.Value(-100)).current;
 
   useEffect(() => {
     if (visible) {
       setShow(true);
+      // Slide in from top
+      Animated.spring(translateY, {
+        toValue: 0,
+        useNativeDriver: true,
+        bounciness: 6,
+        speed: 14,
+      }).start();
+
       const timer = setTimeout(() => {
-        setShow(false);
-        onHide();
+        // Slide out
+        Animated.timing(translateY, {
+          toValue: -100,
+          duration: 250,
+          useNativeDriver: true,
+        }).start(() => {
+          setShow(false);
+          onHide();
+        });
       }, duration);
       return () => clearTimeout(timer);
     } else {
-      setShow(false);
+      Animated.timing(translateY, {
+        toValue: -100,
+        duration: 200,
+        useNativeDriver: true,
+      }).start(() => setShow(false));
     }
   }, [visible]);
 
   if (!show) return null;
 
-  const bgColor = type === 'chat' ? colors.primaryLight : type === 'error' ? '#FDECEA' : '#E8F5EE';
+  const bgColor = type === 'chat' ? colors.primaryLight : type === 'error' ? colors.error + '15' : '#E8F5EE';
   const textColor = type === 'chat' ? colors.primary : type === 'error' ? colors.error : colors.primary;
   const borderColor = type === 'chat' ? colors.primary : type === 'error' ? colors.error : colors.primary;
 
@@ -45,13 +65,19 @@ export default function Toast({ message, type = 'info', visible, onHide, onPress
 
   if (onPress) {
     return (
-      <TouchableOpacity style={styles.wrapper} activeOpacity={0.8} onPress={onPress}>
-        {content}
-      </TouchableOpacity>
+      <Animated.View style={[styles.wrapper, { transform: [{ translateY }] }]}>
+        <TouchableOpacity activeOpacity={0.8} onPress={onPress}>
+          {content}
+        </TouchableOpacity>
+      </Animated.View>
     );
   }
 
-  return <View style={styles.wrapper}>{content}</View>;
+  return (
+    <Animated.View style={[styles.wrapper, { transform: [{ translateY }] }]}>
+      {content}
+    </Animated.View>
+  );
 }
 
 const styles = StyleSheet.create({

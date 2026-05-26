@@ -1,48 +1,50 @@
 import { create } from 'zustand';
+import { Appearance, Platform } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
-// Simple storage that works everywhere
-const storage = {
-  getItem(key: string): string | null {
-    try {
-      if (typeof window !== 'undefined' && window.localStorage) {
-        return localStorage.getItem(key);
-      }
-    } catch (e) {
-      console.warn('Storage not available:', e);
-    }
-    return null;
-  },
-  setItem(key: string, value: string): void {
-    try {
-      if (typeof window !== 'undefined' && window.localStorage) {
-        localStorage.setItem(key, value);
-      }
-    } catch (e) {
-      console.warn('Storage not available:', e);
-    }
-  },
-};
+export type ThemeMode = 'light' | 'dark' | 'auto';
 
 type ThemeStore = {
+  themeMode: ThemeMode;
   isDarkMode: boolean;
+  setThemeMode: (mode: ThemeMode) => void;
   setDarkMode: (isDark: boolean) => void;
   loadTheme: () => void;
 };
 
-export const useThemeStore = create<ThemeStore>((set) => ({
-  isDarkMode: false,
+function getSystemDark(): boolean {
+  return Appearance.getColorScheme() === 'dark';
+}
+
+export const useThemeStore = create<ThemeStore>((set, get) => ({
+  themeMode: 'auto',
+  isDarkMode: getSystemDark(),
+  setThemeMode: (mode: ThemeMode) => {
+    const isDark = mode === 'auto' ? getSystemDark() : mode === 'dark';
+    set({ themeMode: mode, isDarkMode: isDark });
+    AsyncStorage.setItem('themeMode', mode).catch(() => {});
+  },
   setDarkMode: (isDark: boolean) => {
-    set({ isDarkMode: isDark });
-    storage.setItem('darkMode', JSON.stringify(isDark));
+    const mode = isDark ? 'dark' : 'light';
+    set({ themeMode: mode, isDarkMode: isDark });
+    AsyncStorage.setItem('themeMode', mode).catch(() => {});
   },
   loadTheme: () => {
-    try {
-      const stored = storage.getItem('darkMode');
-      if (stored !== null) {
-        set({ isDarkMode: JSON.parse(stored) });
+    AsyncStorage.getItem('themeMode').then((stored) => {
+      if (stored && (stored === 'light' || stored === 'dark' || stored === 'auto')) {
+        const isDark = stored === 'auto' ? getSystemDark() : stored === 'dark';
+        set({ themeMode: stored as ThemeMode, isDarkMode: isDark });
       }
-    } catch (error) {
-      console.error('Error loading theme:', error);
-    }
+    }).catch(() => {});
+
+    // Lyssna på systemändringar
+    try {
+      Appearance.addChangeListener(({ colorScheme }) => {
+        const { themeMode } = get();
+        if (themeMode === 'auto') {
+          set({ isDarkMode: colorScheme === 'dark' });
+        }
+      });
+    } catch {}
   },
 }));

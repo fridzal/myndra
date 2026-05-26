@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { View, Keyboard, Pressable } from 'react-native';
+import { View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import Constants from 'expo-constants';
 import { Stack, useRouter, useSegments } from 'expo-router';
@@ -24,7 +24,7 @@ SplashScreen.preventAutoHideAsync();
 export default function RootLayout() {
   const { user, isLoading, setUser, setLoading, setUserName } = useAuthStore();
   const { isDarkMode, loadTheme } = useThemeStore();
-  const { setUnread, isChatActive } = useChatStore();
+  const { setUnread } = useChatStore();
   const colors = useColors();
   const router = useRouter();
   const segments = useSegments();
@@ -95,9 +95,10 @@ export default function RootLayout() {
             if (change.type === 'added') {
               const data = change.doc.data();
               console.log('[Chat Notification] New message from:', data.senderName, '- isFirst:', isFirst);
-              // Visa inte notis för egna meddelanden
-              if (data.senderId !== user!.uid) {
-                if (!isChatActive) {
+              // Visa inte notis för egna meddelanden eller systemmeddelanden
+              if (data.senderId !== user!.uid && data.senderId !== 'system') {
+                const chatState = useChatStore.getState();
+                if (!chatState.isChatActive || chatState.activeProjectId !== projectDoc.id) {
                   setUnread(projectDoc.id);
                   setToast({
                     visible: true,
@@ -145,11 +146,12 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider style={{ backgroundColor: colors.background }}>
       <StatusBar style={isDarkMode ? 'light' : 'dark'} />
-      <Pressable style={{ flex: 1 }} onPress={Keyboard.dismiss} accessible={false}>
-        <View style={{ flex: 1, backgroundColor: colors.background, paddingTop: Constants.statusBarHeight }}>
-          <Stack screenOptions={{ headerShown: false, gestureEnabled: true, contentStyle: { backgroundColor: colors.background } }} />
-        </View>
-      </Pressable>
+      <View style={{ flex: 1, backgroundColor: colors.background, paddingTop: Constants.statusBarHeight }}>
+        <Stack screenOptions={{ headerShown: false, gestureEnabled: true, fullScreenGestureEnabled: true, contentStyle: { backgroundColor: colors.background } }}>
+          <Stack.Screen name="(auth)" options={{ gestureEnabled: false }} />
+          <Stack.Screen name="(tabs)" options={{ gestureEnabled: false }} />
+        </Stack>
+      </View>
       <Toast
         message={toast.message}
         type="chat"

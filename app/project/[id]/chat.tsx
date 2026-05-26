@@ -1,7 +1,7 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  TextInput, KeyboardAvoidingView, Platform, ActivityIndicator, Animated,
+  TextInput, KeyboardAvoidingView, Platform, ActivityIndicator, Animated, Keyboard, Pressable,
 } from 'react-native';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Bot, Send, Users, X } from 'lucide-react-native';
@@ -10,7 +10,7 @@ import { useProjectId } from './_layout';
 import { useAuthStore } from '@/store/authStore';
 import { useChatStore } from '@/store/chatStore';
 import { useColors, spacing, radius, fonts } from '@/constants/theme';
-import { doc, getDoc, collection, addDoc, query, orderBy, onSnapshot, serverTimestamp, setDoc, deleteField } from 'firebase/firestore';
+import { doc, getDoc, collection, addDoc, query, orderBy, onSnapshot, serverTimestamp, setDoc, deleteField, updateDoc } from 'firebase/firestore';
 import { db } from '@/services/firebase';
 import { GoogleGenerativeAI } from '@google/generative-ai';
 
@@ -29,7 +29,9 @@ type Message = {
   senderName: string;
   timestamp: Date;
   isAI?: boolean;
+  isSystem?: boolean;
   linkedTask?: LinkedTask;
+  reactions?: { [emoji: string]: string[] }; // emoji -> array of user uids
 };
 
 type Tab = 'group' | 'ai';
@@ -63,6 +65,24 @@ function TypingDot({ delay, colors }: { delay: number; colors: any }) {
   );
 }
 
+function ReactionPickerAnimated({ children }: { children: React.ReactNode }) {
+  const scale = useRef(new Animated.Value(0.5)).current;
+  const opacity = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    Animated.parallel([
+      Animated.spring(scale, { toValue: 1, useNativeDriver: true, tension: 100, friction: 8 }),
+      Animated.timing(opacity, { toValue: 1, duration: 100, useNativeDriver: true }),
+    ]).start();
+  }, []);
+
+  return (
+    <Animated.View style={{ transform: [{ scale }], opacity }}>
+      {children}
+    </Animated.View>
+  );
+}
+
 export default function ChatScreen() {
   const id = useProjectId();
   const { user, userName } = useAuthStore();
@@ -82,14 +102,20 @@ export default function ChatScreen() {
   const [projectContext, setProjectContext] = useState('');
   const [linkedTask, setLinkedTask] = useState<LinkedTask | null>(null);
   const [typingUsers, setTypingUsers] = useState<string[]>([]);
+  const [reactionMessageId, setReactionMessageId] = useState<string | null>(null);
+  const [emojiPickingMsgId, setEmojiPickingMsgId] = useState<string | null>(null);
+  const emojiInputRef = useRef<any>(null);
+  const pendingReactionMsgId = useRef<string | null>(null);
   const typingTimeout = useRef<any>(null);
+
+  const REACTIONS = ['👍', '❤️', '😂', '😳', '😢', '❓'];
 
   // Ladda projektkontext och hantera länkad uppgift
   useFocusEffect(
     useCallback(() => {
       if (!id) return;
-      clearUnread();
-      setChatActive(true);
+      clearUnread(id);
+      setChatActive(true, id);
 
       return () => { setChatActive(false); };
 
@@ -140,7 +166,8 @@ ${memberDetails.join('\n')}`;
             
             context += '\n\nUPPGIFTER:';
             data.aiTasks.forEach((task: any, i: number) => {
-              const assignedName = task.assignedTo ? (memberNames[task.assignedTo] || 'Okänd') : 'Ej tilldelad';
+              const assignedUids = Array.isArray(task.assignedTo) ? task.assignedTo : task.assignedTo ? [task.assignedTo] : [];
+              const assignedName = assignedUids.length > 0 ? assignedUids.map((uid: string) => memberNames[uid] || 'Okänd').join(', ') : 'Ej tilldelad';
               context += `\n  ${i + 1}. ${task.title}`;
               context += `\n     Beskrivning: ${task.description}`;
               context += `\n     Tilldelad: ${assignedName}`;
@@ -196,6 +223,8 @@ ${memberDetails.join('\n')}`;
           senderId: data.senderId,
           senderName: data.senderName,
           timestamp: data.timestamp?.toDate() || new Date(),
+          isSystem: data.isSystem || false,
+          reactions: data.reactions || {},
         });
       });
       setGroupMessages(msgs);
@@ -252,12 +281,72 @@ ${memberDetails.join('\n')}`;
 
     return unsubscribe;
   }, [id, user]);
+  const prevGroupCount = useRef(groupMessages.length);
+  const prevAiCount = useRef(aiMessages.length);
+
   useEffect(() => {
-    setTimeout(() => {
-      groupScrollRef.current?.scrollToEnd({ animated: true });
-      aiScrollRef.current?.scrollToEnd({ animated: true });
-    }, 100);
-  }, [groupMessages, aiMessages, typingUsers]);
+    // Scrolla bara vid nya meddelanden eller typing, inte vid reaktioner
+    if (groupMessages.length > prevGroupCount.current || typingUsers.length > 0) {
+      setTimeout(() => {
+        groupScrollRef.current?.scrollToEnd({ animated: true });
+      }, 100);
+    }
+    prevGroupCount.current = groupMessages.length;
+  }, [groupMessages.length, typingUsers]);
+
+  useEffect(() => {
+    if (aiMessages.length > prevAiCount.current) {
+      setTimeout(() => {
+        aiScrollRef.current?.scrollToEnd({ animated: true });
+      }, 100);
+    }
+    prevAiCount.current = aiMessages.length;
+  }, [aiMessages.length]);
+
+  // Scrolla ner när tangentbordet öppnas
+  useEffect(() => {
+    const sub = Keyboard.addListener('keyboardDidShow', () => {
+      setTimeout(() => {
+        if (activeTab === 'group') {
+          groupScrollRef.current?.scrollToEnd({ animated: true });
+        } else {
+          aiScrollRef.current?.scrollToEnd({ animated: true });
+        }
+      }, 100);
+    });
+    return () => sub.remove();
+  }, [activeTab]);
+
+  async function handleReaction(messageId: string, emoji: string) {
+    if (!id || !user) return;
+    setReactionMessageId(null);
+
+    try {
+      const msgRef = doc(db, 'projects', id, 'messages', messageId);
+      const msgDoc = await getDoc(msgRef);
+      if (!msgDoc.exists()) return;
+
+      const data = msgDoc.data();
+      const reactions: { [key: string]: string[] } = { ...(data.reactions || {}) };
+      const users: string[] = reactions[emoji] || [];
+
+      if (users.includes(user.uid)) {
+        const updated = users.filter((uid: string) => uid !== user.uid);
+        if (updated.length === 0) {
+          delete reactions[emoji];
+        } else {
+          reactions[emoji] = updated;
+        }
+      } else {
+        reactions[emoji] = [...users, user.uid];
+      }
+
+      // Spara hela reactions-objektet (ersätt helt)
+      await updateDoc(msgRef, { reactions: reactions });
+    } catch (e) {
+      console.error('Error adding reaction:', e);
+    }
+  }
 
   async function handleSendGroup() {
     if (!message.trim() || !id || !user) return;
@@ -394,7 +483,8 @@ Deadline: ${data.deadline?.toDate().toLocaleDateString('sv-SE') || 'Ej satt'}`;
         if (data.aiTasks && data.aiTasks.length > 0) {
           freshContext += '\n\nUPPGIFTER:';
           data.aiTasks.forEach((task: any, i: number) => {
-            const assignedName = task.assignedTo ? (memberNames[task.assignedTo] || 'Okänd') : 'Ej tilldelad';
+            const assignedUids = Array.isArray(task.assignedTo) ? task.assignedTo : task.assignedTo ? [task.assignedTo] : [];
+            const assignedName = assignedUids.length > 0 ? assignedUids.map((uid: string) => memberNames[uid] || 'Okänd').join(', ') : 'Ej tilldelad';
             freshContext += `\n  ${i + 1}. ${task.title} — ${task.description} (tilldelad: ${assignedName}, deadline: ${task.deadline}, prioritet: ${task.priority}, status: ${task.completed ? 'klar' : 'ej klar'})`;
           });
         }
@@ -529,36 +619,125 @@ VIKTIGT: Om användaren frågar om en specifik uppgift som är tilldelad till de
     return date.toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit' });
   }
 
-  function renderMessage(msg: Message) {
+  function getDateLabel(date: Date): string {
+    const today = new Date();
+    const yesterday = new Date(today);
+    yesterday.setDate(yesterday.getDate() - 1);
+
+    if (date.toDateString() === today.toDateString()) return 'Idag';
+    if (date.toDateString() === yesterday.toDateString()) return 'Igår';
+    return date.toLocaleDateString('sv-SE', { day: 'numeric', month: 'long' });
+  }
+
+  function shouldShowDateSeparator(msg: Message, index: number, messages: Message[]): boolean {
+    if (index === 0) return true;
+    const prevMsg = messages[index - 1];
+    return msg.timestamp.toDateString() !== prevMsg.timestamp.toDateString();
+  }
+
+  const [showTimestamps] = useState(false);
+
+  function renderMessage(msg: Message, index: number, messages: Message[]) {
     const isOwn = msg.senderId === user?.uid;
     const isAI = msg.isAI;
+    const isSystem = msg.isSystem || msg.senderId === 'system';
+    const emojiOnly = !isSystem && isOnlyEmojis(msg.text);
+    const prevMsg = index > 0 ? messages[index - 1] : null;
+    const isGrouped = prevMsg && prevMsg.senderId === msg.senderId && !isSystem;
+    const showDate = shouldShowDateSeparator(msg, index, messages);
+
+    const dateSeparator = showDate ? (
+      <View style={styles.dateSeparator}>
+        <Text style={styles.dateSeparatorText}>{getDateLabel(msg.timestamp)}</Text>
+      </View>
+    ) : null;
+
+    if (isSystem) {
+      return (
+        <View key={msg.id}>
+          {dateSeparator}
+          <View style={styles.systemMessage}>
+            <Text style={styles.systemMessageText}>{msg.text}</Text>
+          </View>
+        </View>
+      );
+    }
 
     return (
-      <View
-        key={msg.id}
-        style={[
-          styles.messageBubble,
-          isOwn && styles.messageBubbleOwn,
-          isAI && styles.messageBubbleAI,
-        ]}
-      >
-        {!isOwn && (
-          <Text style={[styles.messageSender, isAI && styles.messageSenderAI]}>
-            {msg.senderName}
-          </Text>
-        )}
-        {msg.linkedTask && (
-          <View style={styles.linkedTaskCard}>
-            <View style={styles.linkedTaskHeader}>
-              <Icon icon={Bot} size={12} color={colors.primary} />
-              <Text style={styles.linkedTaskLabel}>Länkad uppgift</Text>
+      <View key={msg.id}>
+        {dateSeparator}
+        <View style={[isGrouped ? { marginTop: 2 } : { marginTop: spacing.md }, { alignItems: isOwn ? 'flex-end' : 'flex-start' }]}>
+          {!isOwn && !isGrouped && (
+            <Text style={[styles.messageSender, isAI && styles.messageSenderAI]}>
+              {msg.senderName}
+            </Text>
+          )}
+          {(reactionMessageId === msg.id || emojiPickingMsgId === msg.id) && (
+            <ReactionPickerAnimated>
+              <View style={[styles.reactionPicker, isOwn ? { right: 0 } : { left: 0 }]}>
+              {REACTIONS.map((emoji) => (
+                <TouchableOpacity key={emoji} onPress={() => handleReaction(msg.id, emoji)} style={styles.reactionPickerItem}>
+                  <Text style={styles.reactionPickerEmoji}>{emoji}</Text>
+                </TouchableOpacity>
+              ))}
+              <TouchableOpacity onPress={() => {
+                pendingReactionMsgId.current = msg.id;
+                setEmojiPickingMsgId(msg.id);
+                setTimeout(() => emojiInputRef.current?.focus(), 100);
+              }} style={styles.reactionPickerItem}>
+                <Text style={styles.reactionPickerPlus}>+</Text>
+              </TouchableOpacity>
+              </View>
+            </ReactionPickerAnimated>
+          )}
+          <Pressable
+            onPress={() => { if (reactionMessageId) setReactionMessageId(null); }}
+            onLongPress={activeTab === 'group' ? () => setReactionMessageId(reactionMessageId === msg.id ? null : msg.id) : undefined}
+            delayLongPress={300}
+            style={[
+              styles.messageBubble,
+              isOwn && styles.messageBubbleOwn,
+              isAI && styles.messageBubbleAI,
+              emojiOnly && styles.emojiBubble,
+            ]}
+          >
+            {msg.linkedTask && (
+              <View style={styles.linkedTaskCard}>
+                <View style={styles.linkedTaskHeader}>
+                  <Icon icon={Bot} size={12} color={colors.primary} />
+                  <Text style={styles.linkedTaskLabel}>Länkad uppgift</Text>
+                </View>
+                <Text style={styles.linkedTaskTitle}>{msg.linkedTask.title}</Text>
+              </View>
+            )}
+            {emojiOnly ? (
+              <Text style={styles.emojiMessage}>{msg.text}</Text>
+            ) : (
+              renderFormattedText(msg.text, isOwn)
+            )}
+          </Pressable>
+          {msg.reactions && Object.keys(msg.reactions).length > 0 && (
+            <View style={styles.reactionsRow}>
+              {Object.entries(msg.reactions).map(([emoji, users]) => (
+                <TouchableOpacity
+                  key={emoji}
+                  style={[styles.reactionBadge, (users as string[]).includes(user?.uid || '') && styles.reactionBadgeOwn]}
+                  onPress={() => handleReaction(msg.id, emoji)}
+                >
+                  <Text style={styles.reactionBadgeEmoji}>{emoji}</Text>
+                  <Text style={styles.reactionBadgeCount}>{(users as string[]).length}</Text>
+                </TouchableOpacity>
+              ))}
             </View>
-            <Text style={styles.linkedTaskTitle}>{msg.linkedTask.title}</Text>
-          </View>
-        )}
-        {renderFormattedText(msg.text, isOwn)}
+          )}
+        </View>
       </View>
     );
+  }
+
+  function isOnlyEmojis(text: string): boolean {
+    const emojiRegex = /^(\p{Emoji_Presentation}|\p{Extended_Pictographic}|\uFE0F|\u200D|\u20E3|[\u{1F1E0}-\u{1F1FF}]){1,3}$/u;
+    return emojiRegex.test(text.trim());
   }
 
   function renderEmptyState(tab: Tab) {
@@ -607,9 +786,13 @@ VIKTIGT: Om användaren frågar om en specifik uppgift som är tilldelad till de
           ref={groupScrollRef}
           style={styles.messagesList}
           contentContainerStyle={styles.messagesContent}
+          onScrollBeginDrag={() => setReactionMessageId(null)}
+          onMomentumScrollBegin={() => setReactionMessageId(null)}
+          decelerationRate="normal"
+          scrollEventThrottle={16}
         >
           {groupMessages.length === 0 && renderEmptyState('group')}
-          {groupMessages.map(renderMessage)}
+          {groupMessages.map((msg, i) => renderMessage(msg, i, groupMessages))}
           {typingUsers.length > 0 && (
             <View style={styles.typingBubble}>
               <View style={styles.typingDots}>
@@ -627,7 +810,7 @@ VIKTIGT: Om användaren frågar om en specifik uppgift som är tilldelad till de
           contentContainerStyle={styles.messagesContent}
         >
           {aiMessages.length === 0 && !aiThinking && renderEmptyState('ai')}
-          {aiMessages.map(renderMessage)}
+          {aiMessages.map((msg, i) => renderMessage(msg, i, aiMessages))}
           {aiThinking && (
             <View style={[styles.messageBubble, styles.messageBubbleAI]}>
               <Text style={styles.messageSenderAI}>AI-assistent</Text>
@@ -652,6 +835,24 @@ VIKTIGT: Om användaren frågar om en specifik uppgift som är tilldelad till de
 
       {/* Input */}
       <View style={styles.inputBar}>
+        <TextInput
+          ref={emojiInputRef}
+          style={{ position: 'absolute', opacity: 0, height: 0, width: 0 }}
+          onChangeText={(text) => {
+            if (text && pendingReactionMsgId.current) {
+              const emoji = [...text].pop() || '';
+              // Bara tillåt emojis, inte vanlig text
+              const emojiRegex = /\p{Emoji_Presentation}|\p{Extended_Pictographic}/u;
+              if (emoji && emojiRegex.test(emoji)) {
+                handleReaction(pendingReactionMsgId.current, emoji);
+                pendingReactionMsgId.current = null;
+                setEmojiPickingMsgId(null);
+              }
+            }
+            emojiInputRef.current?.clear();
+          }}
+          onBlur={() => setEmojiPickingMsgId(null)}
+        />
         <TextInput
           style={styles.input}
           placeholder={activeTab === 'group' ? 'Skriv ett meddelande...' : 'Fråga AI:n...'}
@@ -752,16 +953,12 @@ function createStyles(colors: any) {
       backgroundColor: colors.white,
       borderRadius: radius.lg,
       padding: spacing.sm,
-      marginBottom: spacing.sm,
-      alignSelf: 'flex-start',
       borderWidth: 1,
       borderColor: colors.border,
     },
     messageBubbleOwn: {
-      alignSelf: 'flex-end',
       backgroundColor: colors.primary,
       borderColor: colors.primary,
-      
     },
     messageBubbleAI: {
       backgroundColor: colors.primaryLight,
@@ -771,7 +968,8 @@ function createStyles(colors: any) {
       fontSize: 11,
       fontFamily: fonts.medium,
       color: colors.textSecondary,
-      marginBottom: 4,
+      marginBottom: 2,
+      marginLeft: 4,
     },
     messageSenderAI: {
       color: colors.primary,
@@ -788,15 +986,98 @@ function createStyles(colors: any) {
     messageTextOwn: {
       color: colors.buttonText,
     },
-    messageTime: {
-      fontSize: 10,
+    emojiMessage: {
+      fontSize: 42,
+      lineHeight: 52,
+    },
+    systemMessage: {
+      alignItems: 'center',
+      marginVertical: spacing.md,
+      paddingHorizontal: spacing.lg,
+    },
+    systemMessageText: {
+      fontSize: 12,
       fontFamily: fonts.regular,
       color: colors.textSecondary,
-      marginTop: 4,
-      alignSelf: 'flex-end',
+      fontStyle: 'italic',
+      textAlign: 'center',
     },
-    messageTimeOwn: {
-      color: 'rgba(255,255,255,0.7)',
+    dateSeparator: {
+      alignItems: 'center',
+      marginVertical: spacing.md,
+    },
+    dateSeparatorText: {
+      fontSize: 12,
+      fontFamily: fonts.medium,
+      color: colors.textSecondary,
+      backgroundColor: colors.background,
+      paddingHorizontal: spacing.md,
+      paddingVertical: 4,
+      borderRadius: radius.sm,
+      overflow: 'hidden',
+    },
+    emojiBubble: {
+      backgroundColor: 'transparent',
+      borderWidth: 0,
+      borderColor: 'transparent',
+      padding: 0,
+    },
+    reactionPicker: {
+      flexDirection: 'row',
+      backgroundColor: colors.white,
+      borderRadius: radius.full,
+      paddingHorizontal: spacing.sm,
+      paddingVertical: spacing.xs,
+      position: 'absolute',
+      top: -44,
+      zIndex: 100,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: 0.15,
+      shadowRadius: 8,
+      elevation: 5,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    reactionPickerItem: {
+      paddingHorizontal: 6,
+    },
+    reactionPickerEmoji: {
+      fontSize: 24,
+    },
+    reactionPickerPlus: {
+      fontSize: 22,
+      color: colors.textSecondary,
+      fontWeight: 'bold',
+    },
+    reactionsRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 4,
+      marginTop: 4,
+    },
+    reactionBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.background,
+      borderRadius: radius.full,
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+      borderWidth: 1,
+      borderColor: colors.border,
+      gap: 2,
+    },
+    reactionBadgeOwn: {
+      borderColor: colors.primary,
+      backgroundColor: colors.primaryLight,
+    },
+    reactionBadgeEmoji: {
+      fontSize: 14,
+    },
+    reactionBadgeCount: {
+      fontSize: 11,
+      fontFamily: fonts.medium,
+      color: colors.textSecondary,
     },
     linkedTaskCard: {
       backgroundColor: colors.white,

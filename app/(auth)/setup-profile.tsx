@@ -232,7 +232,7 @@ function createStyles(colors: any) {
   },
   backButtonText: { ...typography.button, color: colors.primary },
   error: {
-    backgroundColor: '#FDECEA',
+    backgroundColor: colors.error + '15',
     borderRadius: radius.sm,
     padding: spacing.sm,
     marginTop: spacing.md,

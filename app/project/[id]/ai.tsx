@@ -7,10 +7,12 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { Sparkles, CheckCircle2, Circle, User, Calendar as CalendarIcon, AlertTriangle, ArrowLeft, Flag, X, BotMessageSquare, Pencil } from 'lucide-react-native';
 import Icon from '@/components/Icon';
 import Calendar from '@/components/Calendar';
+import BottomSheet from '@/components/BottomSheet';
 import { useProjectId } from './_layout';
 import { useColors, spacing, radius, fonts } from '@/constants/theme';
-import { doc, getDoc, updateDoc } from 'firebase/firestore';
+import { doc, getDoc, updateDoc, collection, addDoc, serverTimestamp } from 'firebase/firestore';
 import { db } from '@/services/firebase';
+import { useAuthStore } from '@/store/authStore';
 import { generateTasks, AITask, MemberProfile } from '@/services/ai';
 
 type Project = {
@@ -28,6 +30,7 @@ type MemberMap = { [uid: string]: string };
 export default function AIScreen() {
   const id = useProjectId();
   const router = useRouter();
+  const { userName } = useAuthStore();
   const colors = useColors();
   const styles = createStyles(colors);
 
@@ -41,6 +44,8 @@ export default function AIScreen() {
   const [selectedTask, setSelectedTask] = useState<AITask | null>(null);
   const [editing, setEditing] = useState(false);
   const [showTaskCalendar, setShowTaskCalendar] = useState(false);
+
+  const [showRegenerateConfirm, setShowRegenerateConfirm] = useState(false);
 
   function closeTaskModal() {
     setSelectedTask(null);
@@ -73,7 +78,10 @@ export default function AIScreen() {
               members,
               files: data.files || [],
             });
-            setTasks(data.aiTasks || []);
+            setTasks((data.aiTasks || []).map((t: any) => ({
+              ...t,
+              assignedTo: Array.isArray(t.assignedTo) ? t.assignedTo : t.assignedTo ? [t.assignedTo] : [],
+            })));
 
             // Hämta medlemsnamn och profiler
             const names: MemberMap = {};
@@ -116,6 +124,19 @@ export default function AIScreen() {
   async function handleGenerate() {
     if (!project || !id) return;
 
+    // Visa bekräftelse om det redan finns uppgifter
+    if (tasks.length > 0) {
+      setShowRegenerateConfirm(true);
+      return;
+    }
+
+    doGenerate();
+  }
+
+  async function doGenerate() {
+    if (!project || !id) return;
+    setShowRegenerateConfirm(false);
+
     setGenerating(true);
     setInsufficientError(false);
     try {
@@ -147,6 +168,7 @@ export default function AIScreen() {
   async function toggleTask(taskId: string) {
     if (!id) return;
 
+    const task = tasks.find(t => t.id === taskId);
     const updated = tasks.map(t =>
       t.id === taskId ? { ...t, completed: !t.completed } : t
     );
@@ -154,6 +176,18 @@ export default function AIScreen() {
 
     const docRef = doc(db, 'projects', id);
     await updateDoc(docRef, { aiTasks: updated });
+
+    // Skicka systemmeddelande om uppgiften markeras som klar
+    if (task && !task.completed) {
+      const messagesRef = collection(db, 'projects', id, 'messages');
+      await addDoc(messagesRef, {
+        text: `${userName || 'Någon'} blev precis klar med "${task.title}"`,
+        senderId: 'system',
+        senderName: 'System',
+        timestamp: serverTimestamp(),
+        isSystem: true,
+      });
+    }
   }
 
   function getPriorityColor(priority: string) {
@@ -174,9 +208,11 @@ export default function AIScreen() {
     }
   }
 
-  function getMemberName(uid: string | null) {
-    if (!uid) return 'Ej tilldelad';
-    return memberNames[uid] || 'Okänd medlem';
+  function getMemberName(uids: string[] | string | null) {
+    if (!uids) return 'Ej tilldelad';
+    const uidArray = Array.isArray(uids) ? uids : [uids];
+    if (uidArray.length === 0) return 'Ej tilldelad';
+    return uidArray.map(uid => memberNames[uid] || 'Okänd').join(', ');
   }
 
   function formatDeadline(dateStr: string) {
@@ -239,160 +275,188 @@ export default function AIScreen() {
   return (
     <View style={styles.container}>
       {/* Detaljmodal */}
-      <Modal visible={!!selectedTask} transparent animationType="fade" onRequestClose={closeTaskModal}>
-        <View style={styles.modalOverlay}>
-          <TouchableOpacity style={styles.modalBackdrop} activeOpacity={1} onPress={closeTaskModal} />
-          <View style={styles.modalContent}>
-            {selectedTask && (
-              <>
-                <View style={styles.modalHeader}>
-                  <Text style={styles.modalTitle}>{selectedTask.title}</Text>
-                  <View style={{ flexDirection: 'row', gap: spacing.sm }}>
-                    <TouchableOpacity onPress={() => setEditing(!editing)}>
-                      <Icon icon={Pencil} size={20} color={editing ? colors.primary : colors.textSecondary} />
-                    </TouchableOpacity>
-                    <TouchableOpacity onPress={closeTaskModal}>
-                      <Icon icon={X} size={24} color={colors.textSecondary} />
-                    </TouchableOpacity>
-                  </View>
-                </View>
+      <BottomSheet visible={!!selectedTask} onClose={closeTaskModal}>
+        {selectedTask && (
+          <>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>{selectedTask.title}</Text>
+              <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+                <TouchableOpacity onPress={() => setEditing(!editing)}>
+                  <Icon icon={Pencil} size={20} color={editing ? colors.primary : colors.textSecondary} />
+                </TouchableOpacity>
+                <TouchableOpacity onPress={closeTaskModal}>
+                  <Icon icon={X} size={24} color={colors.textSecondary} />
+                </TouchableOpacity>
+              </View>
+            </View>
 
-                <ScrollView style={styles.modalScroll}>
-                  {/* Status */}
-                  <View style={styles.modalSection}>
-                    <Text style={styles.modalLabel}>Status</Text>
-                    <View style={styles.modalStatusRow}>
-                      <Icon
-                        icon={selectedTask.completed ? CheckCircle2 : Circle}
-                        size={18}
-                        color={selectedTask.completed ? colors.primary : colors.textSecondary}
-                      />
-                      <Text style={styles.modalValue}>
-                        {selectedTask.completed ? 'Klar' : 'Ej påbörjad'}
-                      </Text>
-                    </View>
-                  </View>
-
-                  {/* Beskrivning */}
-                  <View style={styles.modalSection}>
-                    <Text style={styles.modalLabel}>Beskrivning</Text>
-                    <Text style={styles.modalDescription}>{selectedTask.description}</Text>
-                  </View>
-
-                  {/* Tilldelad */}
-                  <View style={styles.modalSection}>
-                    <Text style={styles.modalLabel}>Tilldelad till</Text>
-                    {editing ? (
-                      <View style={styles.editOptionsRow}>
-                        {Object.entries(memberNames).map(([uid, name]) => (
-                          <TouchableOpacity
-                            key={uid}
-                            style={[
-                              styles.editChip,
-                              selectedTask.assignedTo === uid && styles.editChipActive,
-                            ]}
-                            onPress={() => updateTaskField(selectedTask.id, 'assignedTo', uid)}
-                          >
-                            <Icon icon={User} size={14} color={selectedTask.assignedTo === uid ? colors.primary : colors.textSecondary} />
-                            <Text style={[
-                              styles.editChipText,
-                              selectedTask.assignedTo === uid && styles.editChipTextActive,
-                            ]}>{name}</Text>
-                          </TouchableOpacity>
-                        ))}
-                      </View>
-                    ) : (
-                      <View style={styles.modalStatusRow}>
-                        <Icon icon={User} size={16} color={colors.primary} />
-                        <Text style={styles.modalValue}>{getMemberName(selectedTask.assignedTo)}</Text>
-                      </View>
-                    )}
-                  </View>
-
-                  {/* Deadline */}
-                  <View style={styles.modalSection}>
-                    <Text style={styles.modalLabel}>Ska vara klar senast</Text>
-                    {editing ? (
-                      <TouchableOpacity style={styles.editDateButton} onPress={() => setShowTaskCalendar(true)}>
-                        <Icon icon={CalendarIcon} size={16} color={colors.primary} />
-                        <Text style={styles.editDateText}>{formatDeadline(selectedTask.deadline)}</Text>
-                        <Text style={styles.editDateHint}>Ändra</Text>
-                      </TouchableOpacity>
-                    ) : (
-                      <View style={styles.modalStatusRow}>
-                        <Icon icon={CalendarIcon} size={16} color={colors.primary} />
-                        <Text style={styles.modalValue}>{formatDeadline(selectedTask.deadline)}</Text>
-                      </View>
-                    )}
-                  </View>
-
-                  {/* Prioritet */}
-                  <View style={styles.modalSection}>
-                    <Text style={styles.modalLabel}>Prioritet</Text>
-                    {editing ? (
-                      <View style={styles.editOptionsRow}>
-                        {(['low', 'medium', 'high'] as const).map((p) => (
-                          <TouchableOpacity
-                            key={p}
-                            style={[
-                              styles.editChip,
-                              selectedTask.priority === p && { backgroundColor: getPriorityColor(p) + '20', borderColor: getPriorityColor(p) },
-                            ]}
-                            onPress={() => updateTaskField(selectedTask.id, 'priority', p)}
-                          >
-                            <Icon icon={Flag} size={12} color={selectedTask.priority === p ? getPriorityColor(p) : colors.textSecondary} />
-                            <Text style={[
-                              styles.editChipText,
-                              selectedTask.priority === p && { color: getPriorityColor(p) },
-                            ]}>{getPriorityLabel(p)}</Text>
-                          </TouchableOpacity>
-                        ))}
-                      </View>
-                    ) : (
-                      <View style={styles.modalStatusRow}>
-                        <Icon icon={Flag} size={16} color={getPriorityColor(selectedTask.priority)} />
-                        <Text style={[styles.modalValue, { color: getPriorityColor(selectedTask.priority) }]}>
-                          {getPriorityLabel(selectedTask.priority)}
-                        </Text>
-                      </View>
-                    )}
-                  </View>
-                </ScrollView>
-
-                {/* Markera klar-knapp */}
-                <TouchableOpacity
-                  style={[styles.modalActionButton, selectedTask.completed && styles.modalActionButtonCompleted]}
-                  onPress={() => {
-                    toggleTask(selectedTask.id);
-                    setSelectedTask({ ...selectedTask, completed: !selectedTask.completed });
-                  }}
-                >
+            <ScrollView style={styles.modalScroll}>
+              {/* Status */}
+              <View style={styles.modalSection}>
+                <Text style={styles.modalLabel}>Status</Text>
+                <View style={styles.modalStatusRow}>
                   <Icon
-                    icon={selectedTask.completed ? Circle : CheckCircle2}
+                    icon={selectedTask.completed ? CheckCircle2 : Circle}
                     size={18}
-                    color={selectedTask.completed ? colors.textPrimary : colors.buttonText}
+                    color={selectedTask.completed ? colors.primary : colors.textSecondary}
                   />
-                  <Text style={[styles.modalActionText, selectedTask.completed && styles.modalActionTextCompleted]}>
-                    {selectedTask.completed ? 'Markera som ej klar' : 'Markera som klar'}
+                  <Text style={styles.modalValue}>
+                    {selectedTask.completed ? 'Klar' : 'Ej påbörjad'}
                   </Text>
-                </TouchableOpacity>
+                </View>
+              </View>
 
-                {/* Fråga AI-knapp */}
-                <TouchableOpacity
-                  style={styles.modalAskAiButton}
-                  onPress={() => {
-                    const task = selectedTask;
-                    closeTaskModal();
-                    router.push(`/project/${id}/chat?taskId=${task.id}&taskTitle=${encodeURIComponent(task.title)}&taskDesc=${encodeURIComponent(task.description)}` as any);
-                  }}
-                >
-                  <Icon icon={BotMessageSquare} size={18} color={colors.primary} />
-                  <Text style={styles.modalAskAiText}>Fråga AI om uppgiften</Text>
-                </TouchableOpacity>
-              </>
-            )}
+              {/* Beskrivning */}
+              <View style={styles.modalSection}>
+                <Text style={styles.modalLabel}>Beskrivning</Text>
+                <Text style={styles.modalDescription}>{selectedTask.description}</Text>
+              </View>
+
+              {/* Tilldelad */}
+              <View style={styles.modalSection}>
+                <Text style={styles.modalLabel}>Tilldelad till</Text>
+                {editing ? (
+                  <View style={styles.editOptionsRow}>
+                    {Object.entries(memberNames).map(([uid, name]) => {
+                      const assignedArray = Array.isArray(selectedTask.assignedTo) ? selectedTask.assignedTo : selectedTask.assignedTo ? [selectedTask.assignedTo] : [];
+                      const isAssigned = assignedArray.includes(uid);
+                      return (
+                        <TouchableOpacity
+                          key={uid}
+                          style={[
+                            styles.editChip,
+                            isAssigned && styles.editChipActive,
+                          ]}
+                          onPress={() => {
+                            let newAssigned: string[];
+                            if (isAssigned) {
+                              newAssigned = assignedArray.filter(id => id !== uid);
+                              if (newAssigned.length === 0) newAssigned = [uid]; // Minst en måste vara tilldelad
+                            } else {
+                              newAssigned = [...assignedArray, uid];
+                            }
+                            updateTaskField(selectedTask.id, 'assignedTo', newAssigned);
+                          }}
+                        >
+                          <Icon icon={User} size={14} color={isAssigned ? colors.primary : colors.textSecondary} />
+                          <Text style={[
+                            styles.editChipText,
+                            isAssigned && styles.editChipTextActive,
+                          ]}>{name}</Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                ) : (
+                  <View style={styles.modalStatusRow}>
+                    <Icon icon={User} size={16} color={colors.primary} />
+                    <Text style={styles.modalValue}>{getMemberName(selectedTask.assignedTo)}</Text>
+                  </View>
+                )}
+              </View>
+
+              {/* Deadline */}
+              <View style={styles.modalSection}>
+                <Text style={styles.modalLabel}>Ska vara klar senast</Text>
+                {editing ? (
+                  <TouchableOpacity style={styles.editDateButton} onPress={() => setShowTaskCalendar(true)}>
+                    <Icon icon={CalendarIcon} size={16} color={colors.primary} />
+                    <Text style={styles.editDateText}>{formatDeadline(selectedTask.deadline)}</Text>
+                    <Text style={styles.editDateHint}>Ändra</Text>
+                  </TouchableOpacity>
+                ) : (
+                  <View style={styles.modalStatusRow}>
+                    <Icon icon={CalendarIcon} size={16} color={colors.primary} />
+                    <Text style={styles.modalValue}>{formatDeadline(selectedTask.deadline)}</Text>
+                  </View>
+                )}
+              </View>
+
+              {/* Prioritet */}
+              <View style={styles.modalSection}>
+                <Text style={styles.modalLabel}>Prioritet</Text>
+                {editing ? (
+                  <View style={styles.editOptionsRow}>
+                    {(['low', 'medium', 'high'] as const).map((p) => (
+                      <TouchableOpacity
+                        key={p}
+                        style={[
+                          styles.editChip,
+                          selectedTask.priority === p && { backgroundColor: getPriorityColor(p) + '20', borderColor: getPriorityColor(p) },
+                        ]}
+                        onPress={() => updateTaskField(selectedTask.id, 'priority', p)}
+                      >
+                        <Icon icon={Flag} size={12} color={selectedTask.priority === p ? getPriorityColor(p) : colors.textSecondary} />
+                        <Text style={[
+                          styles.editChipText,
+                          selectedTask.priority === p && { color: getPriorityColor(p) },
+                        ]}>{getPriorityLabel(p)}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                ) : (
+                  <View style={styles.modalStatusRow}>
+                    <Icon icon={Flag} size={16} color={getPriorityColor(selectedTask.priority)} />
+                    <Text style={[styles.modalValue, { color: getPriorityColor(selectedTask.priority) }]}>
+                      {getPriorityLabel(selectedTask.priority)}
+                    </Text>
+                  </View>
+                )}
+              </View>
+            </ScrollView>
+
+            {/* Markera klar-knapp */}
+            <TouchableOpacity
+              style={[styles.modalActionButton, selectedTask.completed && styles.modalActionButtonCompleted]}
+              onPress={() => {
+                toggleTask(selectedTask.id);
+                setSelectedTask({ ...selectedTask, completed: !selectedTask.completed });
+              }}
+            >
+              <Icon
+                icon={selectedTask.completed ? Circle : CheckCircle2}
+                size={18}
+                color={selectedTask.completed ? colors.textPrimary : colors.buttonText}
+              />
+              <Text style={[styles.modalActionText, selectedTask.completed && styles.modalActionTextCompleted]}>
+                {selectedTask.completed ? 'Markera som ej klar' : 'Markera som klar'}
+              </Text>
+            </TouchableOpacity>
+
+            {/* Fråga AI-knapp */}
+            <TouchableOpacity
+              style={styles.modalAskAiButton}
+              onPress={() => {
+                const task = selectedTask;
+                closeTaskModal();
+                router.push(`/project/${id}/chat?taskId=${task.id}&taskTitle=${encodeURIComponent(task.title)}&taskDesc=${encodeURIComponent(task.description)}` as any);
+              }}
+            >
+              <Icon icon={BotMessageSquare} size={18} color={colors.primary} />
+              <Text style={styles.modalAskAiText}>Fråga AI om uppgiften</Text>
+            </TouchableOpacity>
+          </>
+        )}
+      </BottomSheet>
+
+      {/* Bekräftelse för omgenerering */}
+      <Modal visible={showRegenerateConfirm} transparent animationType="fade" onRequestClose={() => setShowRegenerateConfirm(false)}>
+        <TouchableOpacity style={styles.confirmOverlay} activeOpacity={1} onPress={() => setShowRegenerateConfirm(false)}>
+          <View style={styles.confirmDialog}>
+            <Text style={styles.confirmTitle}>Generera om uppgifter?</Text>
+            <Text style={styles.confirmMessage}>
+              Alla nuvarande uppgifter ersätts med nya. Uppgifter du redan börjat jobba på försvinner.
+            </Text>
+            <View style={styles.confirmButtons}>
+              <TouchableOpacity style={styles.confirmCancel} onPress={() => setShowRegenerateConfirm(false)}>
+                <Text style={styles.confirmCancelText}>Avbryt</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.confirmAction} onPress={doGenerate}>
+                <Text style={styles.confirmActionText}>Generera om</Text>
+              </TouchableOpacity>
+            </View>
           </View>
-        </View>
+        </TouchableOpacity>
       </Modal>
 
       {/* Kalender för uppgifts-deadline */}
@@ -413,7 +477,7 @@ export default function AIScreen() {
       />
 
       <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
-        <TouchableOpacity onPress={() => router.replace('/(tabs)' as any)} style={styles.backButton}>
+        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
           <Icon icon={ArrowLeft} size={20} color={colors.primary} />
         </TouchableOpacity>
 
@@ -460,7 +524,7 @@ export default function AIScreen() {
         )}
 
         {insufficientError && (
-          <View style={[styles.warningBox, { backgroundColor: '#FDECEA', borderWidth: 1, borderColor: colors.error }]}>
+          <View style={[styles.warningBox, { backgroundColor: colors.error + '15', borderWidth: 1, borderColor: colors.error }]}>
             <Icon icon={AlertTriangle} size={16} color={colors.error} />
             <Text style={[styles.warningText, { color: colors.error }]}>
               Den information som finns (beskrivning och/eller filer) är inte tillräckligt tydlig för att skapa uppgifter. Lägg till en tydligare beskrivning eller ladda upp relevanta filer i översikten.
@@ -504,7 +568,7 @@ export default function AIScreen() {
                     <Text style={styles.taskMetaText}>{formatDeadline(task.deadline)}</Text>
                   </View>
 
-                  {task.assignedTo && (
+                  {task.assignedTo && (Array.isArray(task.assignedTo) ? task.assignedTo.length > 0 : true) && (
                     <View style={styles.taskMetaItem}>
                       <Icon icon={User} size={12} color={colors.textSecondary} />
                       <Text style={styles.taskMetaText}>{getMemberName(task.assignedTo)}</Text>
@@ -854,6 +918,62 @@ function createStyles(colors: any) {
       fontSize: 15,
       fontFamily: fonts.medium,
       color: colors.primary,
+    },
+    confirmOverlay: {
+      flex: 1,
+      backgroundColor: 'rgba(0,0,0,0.5)',
+      justifyContent: 'center',
+      alignItems: 'center',
+      padding: spacing.lg,
+    },
+    confirmDialog: {
+      backgroundColor: colors.white,
+      borderRadius: radius.lg,
+      padding: spacing.lg,
+      width: '100%',
+      maxWidth: 320,
+    },
+    confirmTitle: {
+      fontSize: 18,
+      fontFamily: fonts.bold,
+      color: colors.textPrimary,
+      marginBottom: spacing.sm,
+    },
+    confirmMessage: {
+      fontSize: 14,
+      fontFamily: fonts.regular,
+      color: colors.textSecondary,
+      lineHeight: 20,
+      marginBottom: spacing.lg,
+    },
+    confirmButtons: {
+      flexDirection: 'row',
+      gap: spacing.sm,
+    },
+    confirmCancel: {
+      flex: 1,
+      padding: 12,
+      borderRadius: radius.sm,
+      alignItems: 'center',
+      borderWidth: 1.5,
+      borderColor: colors.border,
+    },
+    confirmCancelText: {
+      fontSize: 15,
+      fontFamily: fonts.medium,
+      color: colors.textPrimary,
+    },
+    confirmAction: {
+      flex: 1,
+      padding: 12,
+      borderRadius: radius.sm,
+      alignItems: 'center',
+      backgroundColor: colors.primary,
+    },
+    confirmActionText: {
+      fontSize: 15,
+      fontFamily: fonts.medium,
+      color: colors.buttonText,
     },
   });
 }

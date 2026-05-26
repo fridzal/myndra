@@ -2,7 +2,7 @@ import { useThemeStore } from '@/store/themeStore';
 
 export const lightColors = {
   primary: '#7577D1',
-  primaryLight: '#EEEEF9',
+  primaryLight: '#dedef0ff',
   secondary: '#1565C0',
   background: '#F5F5FA',
   white: '#FFFFFF',

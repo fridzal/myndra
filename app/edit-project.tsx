@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  TextInput, ActivityIndicator, Alert
+  TextInput, ActivityIndicator, Alert, KeyboardAvoidingView, Platform
 } from 'react-native';
 import Icon from '@/components/Icon';
 import { ArrowLeft, Calendar as CalendarIcon, ChevronDown } from 'lucide-react-native';
@@ -126,6 +126,7 @@ export default function EditProjectScreen() {
   }
 
   return (
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
     <View style={styles.container}>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
@@ -135,7 +136,7 @@ export default function EditProjectScreen() {
         <View style={{ width: 40 }} />
       </View>
 
-      <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
+      <ScrollView style={styles.scroll} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         {/* Titel */}
         <Text style={styles.label}>Titel *</Text>
         <TextInput
@@ -218,6 +219,7 @@ export default function EditProjectScreen() {
         minimumDate={new Date()}
       />
     </View>
+    </KeyboardAvoidingView>
   );
 }
 

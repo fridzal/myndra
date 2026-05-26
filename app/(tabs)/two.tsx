@@ -4,7 +4,7 @@ import {
   TextInput, ActivityIndicator, Alert
 } from 'react-native';
 import Icon from '@/components/Icon';
-import { Pencil, ChevronRight, Bell, Settings, LogOut } from 'lucide-react-native';
+import { Pencil, ChevronRight, Bell, Settings, LogOut, Lock } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
 import { useAuthStore } from '@/store/authStore';
 import { getUserProfile, logout } from '@/services/auth';
@@ -28,13 +28,24 @@ export default function ProfileScreen() {
     });
   }, [user]);
 
+  function formatDisplayName(fullName: string): string {
+    const parts = fullName.trim().split(/\s+/);
+    if (parts.length <= 1) return fullName.trim();
+    const firstName = parts[0];
+    const lastNames = parts.slice(1);
+    const lastInitials = lastNames.map(n => n.charAt(0).toUpperCase()).join('');
+    return `${firstName} ${lastInitials}`;
+  }
+
   async function handleSaveName() {
     if (!user) return;
     try {
+      const displayName = formatDisplayName(name);
       const { doc, setDoc } = await import('firebase/firestore');
       const { db } = await import('@/services/firebase');
-      await setDoc(doc(db, 'users', user.uid), { name }, { merge: true });
-      setUserName(name);
+      await setDoc(doc(db, 'users', user.uid), { name: displayName, fullName: name.trim() }, { merge: true });
+      setName(displayName);
+      setUserName(displayName);
       setEditingName(false);
     } catch {
       Alert.alert('Fel', 'Kunde inte spara namnet. Försök igen.');
@@ -81,6 +92,12 @@ export default function ProfileScreen() {
         <TouchableOpacity style={styles.settingsRow} onPress={() => router.push('/edit-profile' as any)}>
           <Icon icon={Pencil} size={18} color={colors.primary} />
           <Text style={styles.settingsText}>Redigera svar</Text>
+          <Icon icon={ChevronRight} size={14} color={colors.textSecondary} style={styles.settingsArrow} />
+        </TouchableOpacity>
+        <View style={styles.divider} />
+        <TouchableOpacity style={styles.settingsRow} onPress={() => router.push('/change-password' as any)}>
+          <Icon icon={Lock} size={18} color={colors.primary} />
+          <Text style={styles.settingsText}>Byt lösenord</Text>
           <Icon icon={ChevronRight} size={14} color={colors.textSecondary} style={styles.settingsArrow} />
         </TouchableOpacity>
       </View>

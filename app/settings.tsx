@@ -1,36 +1,40 @@
-import { useEffect } from 'react';
+import { useState } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, Switch, Alert
+  View, Text, StyleSheet, ScrollView, TouchableOpacity, Modal, ActivityIndicator
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import Icon from '@/components/Icon';
 import { Moon, Bell, Lock, Trash2, ChevronRight, Info, FileText, Shield, LogOut } from 'lucide-react-native';
-import { logout } from '@/services/auth';
+import { logout, deleteAccount } from '@/services/auth';
 import { useColors, spacing, radius, typography, fonts } from '@/constants/theme';
 import { useThemeStore } from '@/store/themeStore';
 
 export default function SettingsScreen() {
   const router = useRouter();
-  const { isDarkMode, setDarkMode, loadTheme } = useThemeStore();
+  const { themeMode, setThemeMode } = useThemeStore();
   const colors = useColors();
   const styles = createStyles(colors);
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
-  useEffect(() => {
-    loadTheme();
-  }, []);
+  async function handleDeleteAccount() {
+    setShowDeleteModal(true);
+  }
 
-  function handleDeleteAccount() {
-    Alert.alert(
-      'Ta bort konto',
-      'Är du säker på att du vill ta bort ditt konto? Detta kan inte ångras.',
-      [
-        { text: 'Avbryt', style: 'cancel' },
-        { text: 'Ta bort', style: 'destructive', onPress: () => {
-          // TODO: Implementera borttagning av konto
-          Alert.alert('Inte implementerat', 'Kontoborttagning kommer snart.');
-        }}
-      ]
-    );
+  async function confirmDelete() {
+    setDeleting(true);
+    setDeleteError('');
+    try {
+      await deleteAccount();
+    } catch (e: any) {
+      if (e.code === 'auth/requires-recent-login') {
+        setDeleteError('Av säkerhetsskäl behöver du logga in igen innan du kan ta bort ditt konto.');
+      } else {
+        setDeleteError('Kunde inte ta bort kontot. Försök igen.');
+      }
+      setDeleting(false);
+    }
   }
 
   return (
@@ -55,16 +59,29 @@ export default function SettingsScreen() {
             <View style={styles.settingInfo}>
               <Icon icon={Moon} size={20} color={colors.primary} />
               <View style={styles.settingText}>
-                <Text style={styles.settingLabel}>Mörkt läge</Text>
-                <Text style={styles.settingDesc}>Använd mörkt tema i appen</Text>
+                <Text style={styles.settingLabel}>Tema</Text>
               </View>
             </View>
-            <Switch
-              value={isDarkMode}
-              onValueChange={setDarkMode}
-              trackColor={{ false: colors.border, true: colors.primaryLight }}
-              thumbColor={isDarkMode ? colors.primary : colors.textSecondary}
-            />
+          </View>
+          <View style={styles.themeOptions}>
+            <TouchableOpacity
+              style={[styles.themeOption, themeMode === 'light' && styles.themeOptionActive]}
+              onPress={() => setThemeMode('light')}
+            >
+              <Text style={[styles.themeOptionText, themeMode === 'light' && styles.themeOptionTextActive]}>Ljust</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.themeOption, themeMode === 'dark' && styles.themeOptionActive]}
+              onPress={() => setThemeMode('dark')}
+            >
+              <Text style={[styles.themeOptionText, themeMode === 'dark' && styles.themeOptionTextActive]}>Mörkt</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.themeOption, themeMode === 'auto' && styles.themeOptionActive]}
+              onPress={() => setThemeMode('auto')}
+            >
+              <Text style={[styles.themeOptionText, themeMode === 'auto' && styles.themeOptionTextActive]}>Auto</Text>
+            </TouchableOpacity>
           </View>
         </View>
 
@@ -81,8 +98,8 @@ export default function SettingsScreen() {
 
           <View style={styles.divider} />
 
-          <TouchableOpacity style={styles.settingRow} onPress={() => Alert.alert('Kommer snart', 'Sekretessinställningar kommer snart.')}>
-            <Icon icon={Lock} size={20} color={colors.primary} />
+          <TouchableOpacity style={styles.settingRow} onPress={() => router.push('/privacy' as any)}>
+            <Icon icon={Shield} size={20} color={colors.primary} />
             <View style={styles.settingText}>
               <Text style={styles.settingLabel}>Sekretess</Text>
             </View>
@@ -103,7 +120,7 @@ export default function SettingsScreen() {
         {/* Om */}
         <Text style={styles.sectionTitle}>Om</Text>
         <View style={styles.card}>
-          <TouchableOpacity style={styles.settingRow} onPress={() => Alert.alert('Version', 'GroupAI v1.0.0')}>
+          <TouchableOpacity style={styles.settingRow}>
             <Icon icon={Info} size={20} color={colors.primary} />
             <View style={styles.settingText}>
               <Text style={styles.settingLabel}>Version</Text>
@@ -113,7 +130,7 @@ export default function SettingsScreen() {
 
           <View style={styles.divider} />
 
-          <TouchableOpacity style={styles.settingRow} onPress={() => Alert.alert('Kommer snart', 'Användarvillkor kommer snart.')}>
+          <TouchableOpacity style={styles.settingRow} onPress={() => router.push('/terms' as any)}>
             <Icon icon={FileText} size={20} color={colors.primary} />
             <View style={styles.settingText}>
               <Text style={styles.settingLabel}>Användarvillkor</Text>
@@ -123,7 +140,7 @@ export default function SettingsScreen() {
 
           <View style={styles.divider} />
 
-          <TouchableOpacity style={styles.settingRow} onPress={() => Alert.alert('Kommer snart', 'Integritetspolicy kommer snart.')}>
+          <TouchableOpacity style={styles.settingRow} onPress={() => router.push('/privacy' as any)}>
             <Icon icon={Shield} size={20} color={colors.primary} />
             <View style={styles.settingText}>
               <Text style={styles.settingLabel}>Integritetspolicy</Text>
@@ -138,6 +155,42 @@ export default function SettingsScreen() {
           <Text style={styles.logoutButtonText}>Logga ut</Text>
         </TouchableOpacity>
       </ScrollView>
+
+      {/* Ta bort konto-modal */}
+      <Modal visible={showDeleteModal} transparent animationType="fade" onRequestClose={() => setShowDeleteModal(false)}>
+        <TouchableOpacity style={styles.deleteModalOverlay} activeOpacity={1} onPress={() => !deleting && setShowDeleteModal(false)}>
+          <TouchableOpacity activeOpacity={1} style={styles.deleteModalContent}>
+            <Icon icon={Trash2} size={32} color={colors.error} />
+            <Text style={styles.deleteModalTitle}>Ta bort konto</Text>
+            <Text style={styles.deleteModalText}>
+              Är du säker? All din data raderas permanent och du tas bort från alla projekt. Detta kan inte ångras.
+            </Text>
+
+            {deleteError ? <Text style={styles.deleteModalError}>{deleteError}</Text> : null}
+
+            <View style={styles.deleteModalButtons}>
+              <TouchableOpacity
+                style={styles.deleteModalCancel}
+                onPress={() => { setShowDeleteModal(false); setDeleteError(''); }}
+                disabled={deleting}
+              >
+                <Text style={styles.deleteModalCancelText}>Avbryt</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.deleteModalConfirm}
+                onPress={confirmDelete}
+                disabled={deleting}
+              >
+                {deleting ? (
+                  <ActivityIndicator color="#fff" size="small" />
+                ) : (
+                  <Text style={styles.deleteModalConfirmText}>Ta bort</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </TouchableOpacity>
+        </TouchableOpacity>
+      </Modal>
     </View>
   );
 }
@@ -198,6 +251,33 @@ function createStyles(colors: any) {
     marginTop: 2,
   },
   divider: { height: 1, backgroundColor: colors.border, marginHorizontal: spacing.md },
+  themeOptions: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingBottom: spacing.md,
+  },
+  themeOption: {
+    flex: 1,
+    paddingVertical: spacing.sm,
+    borderRadius: radius.sm,
+    alignItems: 'center',
+    borderWidth: 1.5,
+    borderColor: colors.border,
+    backgroundColor: colors.background,
+  },
+  themeOptionActive: {
+    borderColor: colors.primary,
+    backgroundColor: colors.primaryLight,
+  },
+  themeOptionText: {
+    fontSize: 14,
+    fontFamily: fonts.medium,
+    color: colors.textSecondary,
+  },
+  themeOptionTextActive: {
+    color: colors.primary,
+  },
   logoutButton: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -214,6 +294,77 @@ function createStyles(colors: any) {
     fontSize: 16,
     fontFamily: fonts.medium,
     color: colors.error,
+  },
+  deleteModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: spacing.lg,
+  },
+  deleteModalContent: {
+    backgroundColor: colors.white,
+    borderRadius: radius.lg,
+    padding: spacing.lg + spacing.sm,
+    alignItems: 'center',
+    width: '100%',
+    maxWidth: 340,
+  },
+  deleteModalTitle: {
+    fontSize: 20,
+    fontFamily: fonts.bold,
+    color: colors.error,
+    marginTop: spacing.md,
+    marginBottom: spacing.sm,
+  },
+  deleteModalText: {
+    fontSize: 14,
+    fontFamily: fonts.regular,
+    color: colors.textSecondary,
+    textAlign: 'center',
+    lineHeight: 20,
+    marginBottom: spacing.md,
+  },
+  deleteModalError: {
+    fontSize: 13,
+    fontFamily: fonts.regular,
+    color: colors.error,
+    backgroundColor: colors.error + '15',
+    padding: spacing.sm,
+    borderRadius: radius.sm,
+    textAlign: 'center',
+    marginBottom: spacing.md,
+    width: '100%',
+  },
+  deleteModalButtons: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    width: '100%',
+  },
+  deleteModalCancel: {
+    flex: 1,
+    padding: 14,
+    borderRadius: radius.sm,
+    alignItems: 'center',
+    borderWidth: 1.5,
+    borderColor: colors.border,
+  },
+  deleteModalCancelText: {
+    fontSize: 15,
+    fontFamily: fonts.medium,
+    color: colors.textPrimary,
+  },
+  deleteModalConfirm: {
+    flex: 1,
+    padding: 14,
+    borderRadius: radius.sm,
+    alignItems: 'center',
+    backgroundColor: colors.error,
+  },
+  deleteModalConfirmText: {
+    fontSize: 15,
+    fontFamily: fonts.medium,
+    color: '#fff',
   },
 });
 }

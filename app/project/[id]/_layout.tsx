@@ -1,6 +1,6 @@
-import { createContext, useContext, useRef } from 'react';
-import { View, PanResponder } from 'react-native';
-import { Tabs, useLocalSearchParams, useRouter } from 'expo-router';
+import { createContext, useContext, useState, useEffect } from 'react';
+import { View } from 'react-native';
+import { Tabs, useLocalSearchParams, useNavigation } from 'expo-router';
 import { List, Bot, MessageCircle } from 'lucide-react-native';
 import { useColors } from '@/constants/theme';
 import { useChatStore } from '@/store/chatStore';
@@ -15,26 +15,19 @@ export function useProjectId() {
 export default function ProjectLayout() {
   const { id } = useLocalSearchParams();
   const colors = useColors();
-  const router = useRouter();
   const { hasUnread, clearUnread } = useChatStore();
+  const navigation = useNavigation();
+  const [activeTab, setActiveTab] = useState('overview');
 
-  const panResponder = useRef(
-    PanResponder.create({
-      onMoveShouldSetPanResponder: (_, gestureState) => {
-        // Aktivera bara vid horisontell swipe från vänsterkanten
-        return gestureState.dx > 20 && Math.abs(gestureState.dy) < 30 && gestureState.moveX < 50;
-      },
-      onPanResponderRelease: (_, gestureState) => {
-        if (gestureState.dx > 100) {
-          router.replace('/(tabs)' as any);
-        }
-      },
-    })
-  ).current;
+  // Dynamiskt inaktivera swipe-back när chatten är aktiv
+  useEffect(() => {
+    navigation.setOptions({
+      gestureEnabled: activeTab !== 'chat',
+    });
+  }, [activeTab, navigation]);
 
   return (
     <ProjectIdContext.Provider value={typeof id === 'string' ? id : null}>
-      <View style={{ flex: 1 }} {...panResponder.panHandlers}>
       <Tabs
         screenOptions={{
           tabBarActiveTintColor: colors.primary,
@@ -61,11 +54,19 @@ export default function ProjectLayout() {
           options={{
             tabBarIcon: ({ color }) => <List size={24} color={color} />,
           }}
+          listeners={{
+            tabPress: () => setActiveTab('overview'),
+            focus: () => setActiveTab('overview'),
+          }}
         />
         <Tabs.Screen
           name="ai"
           options={{
             tabBarIcon: ({ color }) => <Bot size={24} color={color} />,
+          }}
+          listeners={{
+            tabPress: () => setActiveTab('ai'),
+            focus: () => setActiveTab('ai'),
           }}
         />
         <Tabs.Screen
@@ -89,11 +90,11 @@ export default function ProjectLayout() {
             ),
           }}
           listeners={{
-            tabPress: () => clearUnread(),
+            tabPress: () => { setActiveTab('chat'); clearUnread(); },
+            focus: () => setActiveTab('chat'),
           }}
         />
       </Tabs>
-      </View>
     </ProjectIdContext.Provider>
   );
 }

@@ -1,17 +1,19 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  Modal, TextInput, ActivityIndicator, Alert, KeyboardAvoidingView, Platform, PanResponder
+  Modal, TextInput, ActivityIndicator, Alert
 } from 'react-native';
 import Icon from '@/components/Icon';
 import { Calendar as CalendarIcon, UsersRound, FolderOpen, Plus, X, ChevronDown, UserPlus } from 'lucide-react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { useAuthStore } from '@/store/authStore';
+import { useChatStore } from '@/store/chatStore';
 import { useColors, spacing, radius, typography, fonts } from '@/constants/theme';
 import { collection, addDoc, serverTimestamp, query, where, getDocs, updateDoc, doc, arrayUnion } from 'firebase/firestore';
 import { db } from '@/services/firebase';
 import { scheduleDeadlineReminder } from '@/services/notifications';
 import Calendar from '@/components/Calendar';
+import BottomSheet from '@/components/BottomSheet';
 
 type Project = {
   id: string;
@@ -52,6 +54,8 @@ function ProjectCard({ project }: { project: Project }) {
   const colors = useColors();
   const styles = createStyles(colors);
   const router = useRouter();
+  const { unreadProjects } = useChatStore();
+  const hasUnreadMsg = unreadProjects.has(project.id);
   const days = daysUntil(project.deadline);
   const urgent = days <= 3;
 
@@ -61,7 +65,10 @@ function ProjectCard({ project }: { project: Project }) {
       onPress={() => router.push(`/project/${project.id}` as any)}
     >
       <View style={styles.cardHeader}>
-        <Text style={styles.cardTitle} numberOfLines={2}>{project.title}</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, gap: 6 }}>
+          {hasUnreadMsg && <View style={styles.unreadDot} />}
+          <Text style={styles.cardTitle} numberOfLines={2}>{project.title}</Text>
+        </View>
         <View style={[styles.deadlineBadge, urgent && styles.deadlineBadgeUrgent]}>
           <Text style={[styles.deadlineText, urgent && styles.deadlineTextUrgent]}>
             {days <= 0 ? 'Förfallen' : `${days}d kvar`}
@@ -105,19 +112,6 @@ export default function HomeScreen() {
   const [joining, setJoining] = useState(false);
   const [joinError, setJoinError] = useState('');
   const scrollViewRef = useRef<ScrollView>(null);
-
-  const modalPanResponder = useRef(
-    PanResponder.create({
-      onMoveShouldSetPanResponder: (_, gestureState) => {
-        return gestureState.dy > 20 && Math.abs(gestureState.dx) < 30;
-      },
-      onPanResponderRelease: (_, gestureState) => {
-        if (gestureState.dy > 100) {
-          setShowModal(false);
-        }
-      },
-    })
-  ).current;
 
   const styles = createStyles(colors);
 
@@ -287,6 +281,16 @@ export default function HomeScreen() {
         members: arrayUnion(user.uid),
       });
 
+      // Skicka systemmeddelande i chatten
+      const messagesRef = collection(db, 'projects', projectDoc.id, 'messages');
+      await addDoc(messagesRef, {
+        text: `${userName || 'Någon'} gick precis med i projektet`,
+        senderId: 'system',
+        senderName: 'System',
+        timestamp: serverTimestamp(),
+        isSystem: true,
+      });
+
       setJoinCode('');
       setShowJoinModal(false);
       loadProjects();
@@ -304,7 +308,7 @@ export default function HomeScreen() {
       <ScrollView style={styles.scroll} contentContainerStyle={styles.container}>
         <Text style={styles.appName}>Myndra</Text>
         <View style={styles.header}>
-          <View>
+          <View style={{ flex: 1 }}>
             <Text style={styles.greeting}>Hej, {userName || 'där'}</Text>
             <Text style={styles.subGreeting}>
               {upcomingDeadlines > 0
@@ -400,114 +404,101 @@ export default function HomeScreen() {
       </Modal>
 
       {/* Modal för att skapa projekt */}
-      <Modal
-        visible={showModal}
-        animationType="fade"
-        transparent={true}
-        onRequestClose={() => setShowModal(false)}
-      >
-        <KeyboardAvoidingView style={styles.modalOverlay} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <TouchableOpacity style={{ flex: 1 }} activeOpacity={1} onPress={() => setShowModal(false)} />
-          <View style={styles.modalContent}>
-            <View {...modalPanResponder.panHandlers} style={styles.modalSwipeHandle}>
-              <View style={styles.swipeIndicator} />
-            </View>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Nytt projekt</Text>
-              <TouchableOpacity onPress={() => setShowModal(false)}>
-                <Icon icon={X} size={24} color={colors.textSecondary} />
-              </TouchableOpacity>
-            </View>
+      <BottomSheet visible={showModal} onClose={() => setShowModal(false)}>
+        <View style={styles.modalHeader}>
+          <Text style={styles.modalTitle}>Nytt projekt</Text>
+          <TouchableOpacity onPress={() => setShowModal(false)}>
+            <Icon icon={X} size={24} color={colors.textSecondary} />
+          </TouchableOpacity>
+        </View>
 
-            <ScrollView 
-              ref={scrollViewRef}
-              style={styles.modalScroll}
-              showsVerticalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-            >
-              {/* Titel */}
-              <Text style={styles.label}>Titel *</Text>
-              <TextInput
-                style={[
-                  styles.input, 
-                  error && !title.trim() && styles.inputError
-                ]}
-                placeholder="T.ex. Gymnasiearbete om AI"
-                placeholderTextColor={colors.textSecondary}
-                value={title}
-                onChangeText={(text) => {
-                  setTitle(text);
-                  if (error && text.trim()) setError('');
-                }}
-                maxLength={100}
-              />
+        <ScrollView 
+          ref={scrollViewRef}
+          style={styles.modalScroll}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+        >
+          {/* Titel */}
+          <Text style={styles.label}>Titel *</Text>
+          <TextInput
+            style={[
+              styles.input, 
+              error && !title.trim() && styles.inputError
+            ]}
+            placeholder="T.ex. Gymnasiearbete om AI"
+            placeholderTextColor={colors.textSecondary}
+            value={title}
+            onChangeText={(text) => {
+              setTitle(text);
+              if (error && text.trim()) setError('');
+            }}
+            maxLength={100}
+          />
 
-              {/* Ämne */}
-              <Text style={styles.label}>Ämne (valfritt)</Text>
-              <View style={styles.chipRow}>
-                {SUBJECTS.map((subj) => (
-                  <TouchableOpacity
-                    key={subj}
-                    style={[styles.chip, subject === subj && styles.chipActive]}
-                    onPress={() => setSubject(subj)}
-                  >
-                    <Text style={[styles.chipText, subject === subj && styles.chipTextActive]}>
-                      {subj}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-
-              {/* Beskrivning */}
-              <Text style={styles.label}>Beskrivning (valfritt)</Text>
-              <TextInput
-                style={[styles.input, styles.textArea]}
-                placeholder="Beskriv projektet och vad ni ska göra..."
-                placeholderTextColor={colors.textSecondary}
-                value={description}
-                onChangeText={setDescription}
-                multiline
-                numberOfLines={4}
-                maxLength={500}
-                onFocus={() => setTimeout(() => scrollViewRef.current?.scrollToEnd({ animated: true }), 300)}
-              />
-
-              {/* Deadline */}
-              <Text style={styles.label}>Deadline *</Text>
-              <TouchableOpacity 
-                style={styles.dateButton} 
-                onPress={() => setShowDatePicker(true)}
+          {/* Ämne */}
+          <Text style={styles.label}>Ämne (valfritt)</Text>
+          <View style={styles.chipRow}>
+            {SUBJECTS.map((subj) => (
+              <TouchableOpacity
+                key={subj}
+                style={[styles.chip, subject === subj && styles.chipActive]}
+                onPress={() => setSubject(subj)}
               >
-                <Icon icon={CalendarIcon} size={18} color={colors.primary} />
-                <Text style={styles.dateButtonText}>{formatModalDate(deadline)}</Text>
-                <Icon icon={ChevronDown} size={14} color={colors.textSecondary} />
+                <Text style={[styles.chipText, subject === subj && styles.chipTextActive]}>
+                  {subj}
+                </Text>
               </TouchableOpacity>
-
-              {/* Skapa-knapp */}
-              <TouchableOpacity 
-                style={[styles.createButton, creating && styles.createButtonDisabled]} 
-                onPress={handleCreate}
-                disabled={creating}
-              >
-                {creating ? (
-                  <ActivityIndicator color="#fff" />
-                ) : (
-                  <Text style={styles.createButtonText}>Skapa projekt</Text>
-                )}
-              </TouchableOpacity>
-            </ScrollView>
-
-            {/* Kalender */}
-            <Calendar
-              visible={showDatePicker}
-              selectedDate={deadline}
-              onSelectDate={(date) => setDeadline(date)}
-              onClose={() => setShowDatePicker(false)}
-              minimumDate={new Date()}
-            />
+            ))}
           </View>
-        </KeyboardAvoidingView>
-      </Modal>
+
+          {/* Beskrivning */}
+          <Text style={styles.label}>Beskrivning (valfritt)</Text>
+          <TextInput
+            style={[styles.input, styles.textArea]}
+            placeholder="Beskriv projektet och vad ni ska göra..."
+            placeholderTextColor={colors.textSecondary}
+            value={description}
+            onChangeText={setDescription}
+            multiline
+            numberOfLines={4}
+            maxLength={500}
+            onFocus={() => setTimeout(() => scrollViewRef.current?.scrollToEnd({ animated: true }), 300)}
+          />
+
+          {/* Deadline */}
+          <Text style={styles.label}>Deadline *</Text>
+          <TouchableOpacity 
+            style={styles.dateButton} 
+            onPress={() => setShowDatePicker(true)}
+          >
+            <Icon icon={CalendarIcon} size={18} color={colors.primary} />
+            <Text style={styles.dateButtonText}>{formatModalDate(deadline)}</Text>
+            <Icon icon={ChevronDown} size={14} color={colors.textSecondary} />
+          </TouchableOpacity>
+
+          {/* Skapa-knapp */}
+          <TouchableOpacity 
+            style={[styles.createButton, creating && styles.createButtonDisabled]} 
+            onPress={handleCreate}
+            disabled={creating}
+          >
+            {creating ? (
+              <ActivityIndicator color="#fff" />
+            ) : (
+              <Text style={styles.createButtonText}>Skapa projekt</Text>
+            )}
+          </TouchableOpacity>
+        </ScrollView>
+
+        {/* Kalender */}
+        <Calendar
+          visible={showDatePicker}
+          selectedDate={deadline}
+          onSelectDate={(date) => setDeadline(date)}
+          onClose={() => setShowDatePicker(false)}
+          minimumDate={new Date()}
+        />
+      </BottomSheet>
     </>
   );
 }
@@ -531,7 +522,7 @@ function createStyles(colors: any) {
     marginBottom: spacing.md,
     marginTop: spacing.xs,
   },
-  greeting: { fontSize: 26, fontFamily: fonts.bold, color: colors.primary },
+  greeting: { fontSize: 26, fontFamily: fonts.bold, color: colors.primary, flexShrink: 1 },
   subGreeting: { ...typography.small, color: colors.textSecondary, marginTop: 4 },
   fab: {
     width: 56,
@@ -584,13 +575,19 @@ function createStyles(colors: any) {
   },
   cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: spacing.md },
   cardTitle: { flex: 1, fontSize: 15, fontFamily: fonts.medium, color: colors.textPrimary, marginRight: spacing.sm },
+  unreadDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: colors.error,
+  },
   deadlineBadge: {
     backgroundColor: colors.primaryLight,
     borderRadius: radius.full,
     paddingVertical: 3,
     paddingHorizontal: 10,
   },
-  deadlineBadgeUrgent: { backgroundColor: '#FDECEA' },
+  deadlineBadgeUrgent: { backgroundColor: colors.error + '15' },
   deadlineText: { fontSize: 12, fontFamily: fonts.medium, color: colors.primary },
   deadlineTextUrgent: { color: colors.error },
   cardMeta: { flexDirection: 'row', gap: spacing.md, marginBottom: spacing.md },
@@ -680,7 +677,7 @@ function createStyles(colors: any) {
   inputError: {
     borderColor: colors.error,
     borderWidth: 2,
-    backgroundColor: '#FDECEA',
+    backgroundColor: colors.error + '15',
   },
   textArea: {
     minHeight: 100,
