@@ -8,11 +8,13 @@ import { Sparkles, CheckCircle2, Circle, User, Calendar as CalendarIcon, AlertTr
 import Icon from '@/components/Icon';
 import Calendar from '@/components/Calendar';
 import BottomSheet from '@/components/BottomSheet';
+import Confetti from '@/components/Confetti';
 import { useProjectId } from './_layout';
 import { useColors, spacing, radius, fonts } from '@/constants/theme';
 import { doc, getDoc, updateDoc, collection, addDoc, serverTimestamp } from 'firebase/firestore';
 import { db } from '@/services/firebase';
 import { useAuthStore } from '@/store/authStore';
+import { useSettingsStore } from '@/store/settingsStore';
 import { generateTasks, AITask, MemberProfile } from '@/services/ai';
 
 type Project = {
@@ -30,7 +32,8 @@ type MemberMap = { [uid: string]: string };
 export default function AIScreen() {
   const id = useProjectId();
   const router = useRouter();
-  const { userName } = useAuthStore();
+  const { userName, user: authUser } = useAuthStore();
+  const { confettiEnabled } = useSettingsStore();
   const colors = useColors();
   const styles = createStyles(colors);
 
@@ -46,6 +49,7 @@ export default function AIScreen() {
   const [showTaskCalendar, setShowTaskCalendar] = useState(false);
 
   const [showRegenerateConfirm, setShowRegenerateConfirm] = useState(false);
+  const [showConfetti, setShowConfetti] = useState(false);
 
   function closeTaskModal() {
     setSelectedTask(null);
@@ -78,10 +82,12 @@ export default function AIScreen() {
               members,
               files: data.files || [],
             });
-            setTasks((data.aiTasks || []).map((t: any) => ({
-              ...t,
-              assignedTo: Array.isArray(t.assignedTo) ? t.assignedTo : t.assignedTo ? [t.assignedTo] : [],
-            })));
+            setTasks((data.aiTasks || []).map((t: any) => {
+              let assignedTo = Array.isArray(t.assignedTo) ? t.assignedTo : t.assignedTo ? [t.assignedTo] : [];
+              // Filtrera bort uid:s som inte längre är medlemmar
+              assignedTo = assignedTo.filter((uid: string) => members.includes(uid));
+              return { ...t, assignedTo };
+            }));
 
             // Hämta medlemsnamn och profiler
             const names: MemberMap = {};
@@ -153,6 +159,13 @@ export default function AIScreen() {
 
       const docRef = doc(db, 'projects', id);
       await updateDoc(docRef, { aiTasks: newTasks });
+
+      // Skicka notis om tilldelade uppgifter till nuvarande användare
+      const { sendTaskAssignedNotification } = await import('@/services/notifications');
+      const myTasks = newTasks.filter(t => t.assignedTo.includes(authUser?.uid || ''));
+      for (const task of myTasks) {
+        await sendTaskAssignedNotification(task.title, project.title);
+      }
     } catch (error: any) {
       console.error('Error generating tasks:', error);
       if (error?.message === 'INSUFFICIENT_DESCRIPTION') {
@@ -179,6 +192,7 @@ export default function AIScreen() {
 
     // Skicka systemmeddelande om uppgiften markeras som klar
     if (task && !task.completed) {
+      if (confettiEnabled) setShowConfetti(true);
       const messagesRef = collection(db, 'projects', id, 'messages');
       await addDoc(messagesRef, {
         text: `${userName || 'Någon'} blev precis klar med "${task.title}"`,
@@ -212,7 +226,10 @@ export default function AIScreen() {
     if (!uids) return 'Ej tilldelad';
     const uidArray = Array.isArray(uids) ? uids : [uids];
     if (uidArray.length === 0) return 'Ej tilldelad';
-    return uidArray.map(uid => memberNames[uid] || 'Okänd').join(', ');
+    const names = uidArray
+      .filter(uid => memberNames[uid])
+      .map(uid => memberNames[uid]);
+    return names.length > 0 ? names.join(', ') : 'Ej tilldelad';
   }
 
   function formatDeadline(dateStr: string) {
@@ -274,6 +291,7 @@ export default function AIScreen() {
 
   return (
     <View style={styles.container}>
+      <Confetti visible={showConfetti} onDone={() => setShowConfetti(false)} />
       {/* Detaljmodal */}
       <BottomSheet visible={!!selectedTask} onClose={closeTaskModal}>
         {selectedTask && (

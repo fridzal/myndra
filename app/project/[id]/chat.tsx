@@ -736,8 +736,14 @@ VIKTIGT: Om användaren frågar om en specifik uppgift som är tilldelad till de
   }
 
   function isOnlyEmojis(text: string): boolean {
-    const emojiRegex = /^(\p{Emoji_Presentation}|\p{Extended_Pictographic}|\uFE0F|\u200D|\u20E3|[\u{1F1E0}-\u{1F1FF}]){1,3}$/u;
-    return emojiRegex.test(text.trim());
+    const trimmed = text.trim();
+    if (!trimmed) return false;
+    // Ta bort alla emoji-relaterade tecken och kolla om något blir kvar
+    const withoutEmojis = trimmed.replace(/[\p{Emoji_Presentation}\p{Extended_Pictographic}\uFE0F\u200D\u20E3]/gu, '');
+    if (withoutEmojis.trim().length > 0) return false;
+    // Räkna emojis (segmenterade)
+    const segments = [...new Intl.Segmenter().segment(trimmed)].map(s => s.segment);
+    return segments.length >= 1 && segments.length <= 3;
   }
 
   function renderEmptyState(tab: Tab) {

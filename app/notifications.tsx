@@ -16,6 +16,8 @@ type NotificationSettings = {
   deadlineReminders: boolean;
   taskNotifications: boolean;
   chatNotifications: boolean;
+  memberJoinedNotifications: boolean;
+  taskCompletedNotifications: boolean;
   disabledProjects: string[];
 };
 
@@ -35,6 +37,8 @@ export default function NotificationsScreen() {
     deadlineReminders: true,
     taskNotifications: true,
     chatNotifications: true,
+    memberJoinedNotifications: true,
+    taskCompletedNotifications: true,
     disabledProjects: [],
   });
   const [projects, setProjects] = useState<Project[]>([]);
@@ -209,6 +213,44 @@ export default function NotificationsScreen() {
               onValueChange={() => toggleSetting('chatNotifications')}
               trackColor={{ false: colors.border, true: colors.primaryLight }}
               thumbColor={settings.chatNotifications ? colors.primary : colors.textSecondary}
+              disabled={!settings.allEnabled || saving}
+            />
+          </View>
+
+          <View style={styles.divider} />
+
+          <View style={[styles.settingRow, !settings.allEnabled && styles.settingDisabled]}>
+            <View style={styles.settingInfo}>
+              <Icon icon={Bell} size={20} color={colors.primary} />
+              <View style={styles.settingText}>
+                <Text style={styles.settingLabel}>Nya medlemmar</Text>
+                <Text style={styles.settingDesc}>Notis när någon går med i ditt projekt</Text>
+              </View>
+            </View>
+            <Switch
+              value={settings.memberJoinedNotifications && settings.allEnabled}
+              onValueChange={() => toggleSetting('memberJoinedNotifications')}
+              trackColor={{ false: colors.border, true: colors.primaryLight }}
+              thumbColor={settings.memberJoinedNotifications ? colors.primary : colors.textSecondary}
+              disabled={!settings.allEnabled || saving}
+            />
+          </View>
+
+          <View style={styles.divider} />
+
+          <View style={[styles.settingRow, !settings.allEnabled && styles.settingDisabled]}>
+            <View style={styles.settingInfo}>
+              <Icon icon={CheckSquare} size={20} color={colors.primary} />
+              <View style={styles.settingText}>
+                <Text style={styles.settingLabel}>Avklarade uppgifter</Text>
+                <Text style={styles.settingDesc}>Notis när en annan medlem avklarar en uppgift</Text>
+              </View>
+            </View>
+            <Switch
+              value={settings.taskCompletedNotifications && settings.allEnabled}
+              onValueChange={() => toggleSetting('taskCompletedNotifications')}
+              trackColor={{ false: colors.border, true: colors.primaryLight }}
+              thumbColor={settings.taskCompletedNotifications ? colors.primary : colors.textSecondary}
               disabled={!settings.allEnabled || saving}
             />
           </View>

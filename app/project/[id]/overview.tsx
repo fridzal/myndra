@@ -8,7 +8,7 @@ import { useCallback } from 'react';
 import Icon from '@/components/Icon';
 import {
   Pencil, SquarePen, Share2, LogOut, Trash2, X,
-  ArrowLeft, EllipsisVertical, Calendar, UsersRound, Info,
+  ArrowLeft, Menu, Calendar, UsersRound, Info,
   FileText, FileType, Image, FileText as FileWord, File,
   Folders, Upload,
 } from 'lucide-react-native';
@@ -20,6 +20,7 @@ import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage
 import { db, storage } from '@/services/firebase';
 import { cancelProjectReminders } from '@/services/notifications';
 import { useProjectId } from './_layout';
+import Avatar from '@/components/Avatar';
 
 type ProjectFile = {
   id: string;
@@ -56,6 +57,8 @@ export default function OverviewScreen() {
   const [deletingFileId, setDeletingFileId] = useState<string | null>(null);
   const [showDescriptionInput, setShowDescriptionInput] = useState(false);
   const [aiDescription, setAiDescription] = useState('');
+  const [showMembersModal, setShowMembersModal] = useState(false);
+  const [memberNames, setMemberNames] = useState<{ [uid: string]: string }>({});
   const [showMenu, setShowMenu] = useState(false);
   const [showConfirmDialog, setShowConfirmDialog] = useState(false);
   const [confirmAction, setConfirmAction] = useState<'leave' | 'delete' | null>(null);
@@ -94,6 +97,16 @@ export default function OverviewScreen() {
               aiDescription: data.aiDescription || '',
             });
             setAiDescription(data.aiDescription || '');
+
+            // Hämta medlemsnamn
+            const names: { [uid: string]: string } = {};
+            for (const uid of (data.members || [])) {
+              const userDoc = await getDoc(doc(db, 'users', uid));
+              if (userDoc.exists()) {
+                names[uid] = userDoc.data().name || 'Okänd';
+              }
+            }
+            setMemberNames(names);
           }
         } catch (error) {
           console.error('Error loading project:', error);
@@ -342,6 +355,37 @@ export default function OverviewScreen() {
     setShowMenu(false);
     const msg = `🎓 Myndra\n\nJag bjuder in dig till projektet "${project.title}"\n\nInbjudningskod: ${project.inviteCode}\n\nLadda ner Myndra och ange koden för att gå med!`;
     Share.share({ message: msg }).catch(() => {});
+  }
+
+  const [kickMemberUid, setKickMemberUid] = useState<string | null>(null);
+
+  async function handleKickMember(uid: string) {
+    if (!id || !project) return;
+    try {
+      const updatedMembers = project.members.filter(m => m !== uid);
+      
+      // Ta bort den kickade från alla uppgifter
+      const docRef = doc(db, 'projects', id);
+      const docSnap = await getDoc(docRef);
+      const data = docSnap.data();
+      let updatedTasks = data?.aiTasks || [];
+      if (updatedTasks.length > 0) {
+        updatedTasks = updatedTasks.map((task: any) => {
+          const assignedTo = Array.isArray(task.assignedTo) ? task.assignedTo : task.assignedTo ? [task.assignedTo] : [];
+          return { ...task, assignedTo: assignedTo.filter((id: string) => id !== uid) };
+        });
+      }
+
+      await updateDoc(docRef, { members: updatedMembers, aiTasks: updatedTasks });
+      setProject({ ...project, members: updatedMembers });
+      const newNames = { ...memberNames };
+      delete newNames[uid];
+      setMemberNames(newNames);
+      setKickMemberUid(null);
+    } catch (error) {
+      console.error('Error kicking member:', error);
+      setKickMemberUid(null);
+    }
   }
 
   function handleShareDirect() {
@@ -593,6 +637,57 @@ export default function OverviewScreen() {
         </KeyboardAvoidingView>
       </Modal>
 
+      {/* Medlemsmodal */}
+      <Modal visible={showMembersModal} transparent animationType="fade" onRequestClose={() => setShowMembersModal(false)}>
+        <TouchableOpacity style={styles.confirmOverlay} activeOpacity={1} onPress={() => setShowMembersModal(false)}>
+          <TouchableOpacity activeOpacity={1} style={styles.confirmDialog}>
+            <Text style={styles.confirmTitle}>Medlemmar</Text>
+            {project && project.members.map((uid) => (
+              <View key={uid} style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 8, gap: 10 }}>
+                <Avatar name={memberNames[uid] || '?'} size={32} />
+                <Text style={{ flex: 1, fontSize: 15, fontFamily: 'DMSans_500Medium', color: colors.textPrimary }}>
+                  {memberNames[uid] || 'Laddar...'}
+                </Text>
+                {uid === project.createdBy && (
+                  <Text style={{ fontSize: 11, fontFamily: 'DMSans_500Medium', color: colors.primary, backgroundColor: colors.primaryLight, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4 }}>Ägare</Text>
+                )}
+                {user?.uid === project.createdBy && uid !== project.createdBy && (
+                  <TouchableOpacity onPress={() => setKickMemberUid(uid)} style={{ padding: 4 }}>
+                    <Icon icon={X} size={16} color={colors.error} />
+                  </TouchableOpacity>
+                )}
+              </View>
+            ))}
+            <TouchableOpacity 
+              style={{ marginTop: 16, padding: 14, borderRadius: 8, alignItems: 'center', borderWidth: 1.5, borderColor: colors.border, backgroundColor: colors.background }} 
+              onPress={() => setShowMembersModal(false)}
+            >
+              <Text style={{ fontSize: 15, fontFamily: fonts.medium, color: colors.textPrimary }}>Stäng</Text>
+            </TouchableOpacity>
+          </TouchableOpacity>
+        </TouchableOpacity>
+      </Modal>
+
+      {/* Kicka medlem-modal */}
+      <Modal visible={!!kickMemberUid} transparent animationType="fade" onRequestClose={() => setKickMemberUid(null)}>
+        <TouchableOpacity style={styles.confirmOverlay} activeOpacity={1} onPress={() => setKickMemberUid(null)}>
+          <View style={styles.confirmDialog}>
+            <Text style={styles.confirmTitle}>Ta bort medlem</Text>
+            <Text style={styles.confirmMessage}>
+              Vill du ta bort {kickMemberUid ? (memberNames[kickMemberUid] || 'medlem') : ''} från projektet? Deras tilldelade uppgifter kommer att omfördelas.
+            </Text>
+            <View style={styles.confirmButtons}>
+              <TouchableOpacity style={styles.confirmCancelButton} onPress={() => setKickMemberUid(null)}>
+                <Text style={styles.confirmCancelText}>Avbryt</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.confirmActionButton} onPress={() => kickMemberUid && handleKickMember(kickMemberUid)}>
+                <Text style={styles.confirmActionText}>Ta bort</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </TouchableOpacity>
+      </Modal>
+
       <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
         {/* Tillbaka-knapp */}
         <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
@@ -603,11 +698,14 @@ export default function OverviewScreen() {
         <View style={styles.titleRow}>
           <Text style={styles.title}>{project.title}</Text>
           <View style={{ flexDirection: 'row', gap: 4 }}>
+            <TouchableOpacity style={styles.menuButton} onPress={() => setShowMembersModal(true)}>
+              <Icon icon={UsersRound} size={20} color={colors.textPrimary} />
+            </TouchableOpacity>
             <TouchableOpacity style={styles.menuButton} onPress={handleShareDirect}>
               <Icon icon={Share2} size={20} color={colors.textPrimary} />
             </TouchableOpacity>
             <TouchableOpacity style={styles.menuButton} onPress={() => setShowMenu(true)}>
-              <Icon icon={EllipsisVertical} size={20} color={colors.textPrimary} />
+              <Text style={{ fontSize: 24, color: colors.textPrimary, lineHeight: 24 }}>···</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -780,9 +878,10 @@ function createStyles(colors: any) {
     },
     title: {
       flex: 1,
-      fontSize: 28,
+      fontSize: 22,
       fontFamily: fonts.bold,
       color: colors.textPrimary,
+      marginRight: spacing.sm,
     },
     menuButton: {
       padding: spacing.sm,

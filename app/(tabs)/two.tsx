@@ -4,6 +4,7 @@ import {
   TextInput, ActivityIndicator, Alert
 } from 'react-native';
 import Icon from '@/components/Icon';
+import Avatar from '@/components/Avatar';
 import { Pencil, ChevronRight, Bell, Settings, LogOut, Lock } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
 import { useAuthStore } from '@/store/authStore';
@@ -52,7 +53,6 @@ export default function ProfileScreen() {
     }
   }
 
-  const initials = name ? name.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2) : '?';
   const styles = createStyles(colors);
 
   if (loading) {
@@ -63,9 +63,7 @@ export default function ProfileScreen() {
     <ScrollView style={styles.scroll} contentContainerStyle={styles.container}>
       {/* Avatar */}
       <View style={styles.avatarSection}>
-        <View style={styles.avatar}>
-          <Text style={styles.avatarText}>{initials}</Text>
-        </View>
+        <Avatar name={name} size={80} />
         {editingName ? (
           <View style={styles.nameEditRow}>
             <TextInput

@@ -1,7 +1,7 @@
 import { createContext, useContext, useState, useEffect } from 'react';
 import { View } from 'react-native';
 import { Tabs, useLocalSearchParams, useNavigation } from 'expo-router';
-import { List, Bot, MessageCircle } from 'lucide-react-native';
+import { Grid2x2, ListChecks, MessageCircle } from 'lucide-react-native';
 import { useColors } from '@/constants/theme';
 import { useChatStore } from '@/store/chatStore';
 
@@ -52,7 +52,7 @@ export default function ProjectLayout() {
         <Tabs.Screen
           name="overview"
           options={{
-            tabBarIcon: ({ color }) => <List size={24} color={color} />,
+            tabBarIcon: ({ color }) => <Grid2x2 size={24} color={color} />,
           }}
           listeners={{
             tabPress: () => setActiveTab('overview'),
@@ -62,7 +62,7 @@ export default function ProjectLayout() {
         <Tabs.Screen
           name="ai"
           options={{
-            tabBarIcon: ({ color }) => <Bot size={24} color={color} />,
+            tabBarIcon: ({ color }) => <ListChecks size={24} color={color} />,
           }}
           listeners={{
             tabPress: () => setActiveTab('ai'),

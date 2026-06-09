@@ -40,6 +40,7 @@ export default function RootLayout() {
 
   useEffect(() => {
     loadTheme();
+    import('@/store/settingsStore').then(({ useSettingsStore }) => useSettingsStore.getState().loadSettings());
     requestNotificationPermissions();
   }, []);
 

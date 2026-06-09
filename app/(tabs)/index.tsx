@@ -281,6 +281,53 @@ export default function HomeScreen() {
         members: arrayUnion(user.uid),
       });
 
+      // Integrera ny medlem i befintliga uppgifter
+      const aiTasks = projectData.aiTasks || [];
+      if (aiTasks.length > 0) {
+        try {
+          const { getUserProfile } = await import('@/services/auth');
+          const { integrateNewMember } = await import('@/services/ai');
+          
+          const profile = await getUserProfile(user.uid);
+          const newMember = {
+            uid: user.uid,
+            name: profile?.name || userName || 'Ny medlem',
+            strengths: profile?.strengths || [],
+            interests: profile?.interests || [],
+            workStyle: profile?.workStyle || '',
+            preferredTasks: profile?.preferredTasks || [],
+          };
+
+          // Hämta alla medlemmars profiler
+          const allMembers = [];
+          for (const uid of [...projectData.members, user.uid]) {
+            const memberProfile = await getUserProfile(uid);
+            allMembers.push({
+              uid,
+              name: memberProfile?.name || 'Okänd',
+              strengths: memberProfile?.strengths || [],
+              interests: memberProfile?.interests || [],
+              workStyle: memberProfile?.workStyle || '',
+              preferredTasks: memberProfile?.preferredTasks || [],
+            });
+          }
+
+          const updatedTasks = await integrateNewMember({
+            projectTitle: projectData.title,
+            projectDescription: projectData.description || '',
+            aiDescription: projectData.aiDescription || '',
+            deadline: projectData.deadline.toDate().toISOString().split('T')[0],
+            existingTasks: aiTasks,
+            allMembers,
+            newMember,
+          });
+
+          await updateDoc(doc(db, 'projects', projectDoc.id), { aiTasks: updatedTasks });
+        } catch (e) {
+          console.error('Error integrating new member tasks:', e);
+        }
+      }
+
       // Skicka systemmeddelande i chatten
       const messagesRef = collection(db, 'projects', projectDoc.id, 'messages');
       await addDoc(messagesRef, {

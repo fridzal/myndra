@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, Modal, ActivityIndicator
+  View, Text, StyleSheet, ScrollView, TouchableOpacity, Modal, ActivityIndicator, Switch
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import Icon from '@/components/Icon';
@@ -8,10 +8,12 @@ import { Moon, Bell, Lock, Trash2, ChevronRight, Info, FileText, Shield, LogOut 
 import { logout, deleteAccount } from '@/services/auth';
 import { useColors, spacing, radius, typography, fonts } from '@/constants/theme';
 import { useThemeStore } from '@/store/themeStore';
+import { useSettingsStore } from '@/store/settingsStore';
 
 export default function SettingsScreen() {
   const router = useRouter();
   const { themeMode, setThemeMode } = useThemeStore();
+  const { confettiEnabled, setConfettiEnabled } = useSettingsStore();
   const colors = useColors();
   const styles = createStyles(colors);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
@@ -82,6 +84,24 @@ export default function SettingsScreen() {
             >
               <Text style={[styles.themeOptionText, themeMode === 'auto' && styles.themeOptionTextActive]}>Auto</Text>
             </TouchableOpacity>
+          </View>
+
+          <View style={styles.divider} />
+
+          <View style={styles.settingRow}>
+            <View style={styles.settingInfo}>
+              <Text style={{ fontSize: 20 }}>🎉</Text>
+              <View style={styles.settingText}>
+                <Text style={styles.settingLabel}>Konfetti</Text>
+                <Text style={styles.settingDesc}>Visa konfetti när du avklarar en uppgift</Text>
+              </View>
+            </View>
+            <Switch
+              value={confettiEnabled}
+              onValueChange={setConfettiEnabled}
+              trackColor={{ false: colors.border, true: colors.primaryLight }}
+              thumbColor={confettiEnabled ? colors.primary : colors.textSecondary}
+            />
           </View>
         </View>
 

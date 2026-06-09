@@ -104,3 +104,40 @@ export async function sendChatNotification(senderName: string, message: string, 
     trigger: null, // Omedelbart
   });
 }
+
+
+export async function sendMemberJoinedNotification(memberName: string, projectTitle: string) {
+  if (Platform.OS === 'web') return;
+  await Notifications.scheduleNotificationAsync({
+    content: {
+      title: projectTitle,
+      body: `${memberName} gick med i projektet`,
+      data: { type: 'memberJoined' },
+    },
+    trigger: null,
+  });
+}
+
+export async function sendTaskAssignedNotification(taskTitle: string, projectTitle: string) {
+  if (Platform.OS === 'web') return;
+  await Notifications.scheduleNotificationAsync({
+    content: {
+      title: projectTitle,
+      body: `Du har tilldelats uppgiften "${taskTitle}"`,
+      data: { type: 'taskAssigned' },
+    },
+    trigger: null,
+  });
+}
+
+export async function sendTaskCompletedNotification(memberName: string, taskTitle: string, projectTitle: string) {
+  if (Platform.OS === 'web') return;
+  await Notifications.scheduleNotificationAsync({
+    content: {
+      title: projectTitle,
+      body: `${memberName} blev klar med "${taskTitle}"`,
+      data: { type: 'taskCompleted' },
+    },
+    trigger: null,
+  });
+}

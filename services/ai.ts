@@ -97,3 +97,78 @@ Skapa så många uppgifter som behövs baserat på projektets komplexitet och st
     assignedTo: Array.isArray(task.assignedTo) ? task.assignedTo : task.assignedTo ? [task.assignedTo] : [],
   }));
 }
+
+type IntegrateNewMemberInput = {
+  projectTitle: string;
+  projectDescription: string;
+  aiDescription: string;
+  deadline: string;
+  existingTasks: AITask[];
+  allMembers: MemberProfile[];
+  newMember: MemberProfile;
+};
+
+export async function integrateNewMember(input: IntegrateNewMemberInput): Promise<AITask[]> {
+  const model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash' });
+
+  const existingTasksInfo = input.existingTasks.map((t, i) => {
+    const assignedNames = t.assignedTo.map(uid => {
+      const member = input.allMembers.find(m => m.uid === uid);
+      return member?.name || 'Okänd';
+    }).join(', ');
+    return `  ${i + 1}. "${t.title}" — ${t.description} (tilldelad: ${assignedNames}, deadline: ${t.deadline}, prioritet: ${t.priority}, klar: ${t.completed})`;
+  }).join('\n');
+
+  const newMemberInfo = [
+    `- ${input.newMember.name} (uid: ${input.newMember.uid})`,
+    input.newMember.strengths.length > 0 ? `  Styrkor: ${input.newMember.strengths.join(', ')}` : '',
+    input.newMember.interests.length > 0 ? `  Intressen: ${input.newMember.interests.join(', ')}` : '',
+    input.newMember.workStyle ? `  Arbetsstil: ${input.newMember.workStyle}` : '',
+    input.newMember.preferredTasks.length > 0 ? `  Föredragna uppgifter: ${input.newMember.preferredTasks.join(', ')}` : '',
+  ].filter(Boolean).join('\n');
+
+  const prompt = `En ny medlem har gått med i ett projekt som redan har uppgifter. Du ska:
+1. Lägga till den nya medlemmen i befintliga uppgifter där det passar (baserat på styrkor/intressen)
+2. Eventuellt skapa 1-2 nya uppgifter specifikt för den nya medlemmen om det behövs
+
+Projekt: ${input.projectTitle}
+Beskrivning: ${input.projectDescription || 'Ingen'}
+AI-beskrivning: ${input.aiDescription || 'Ingen'}
+Deadline: ${input.deadline}
+
+Ny medlem:
+${newMemberInfo}
+
+Befintliga uppgifter:
+${existingTasksInfo}
+
+Svara ENBART med en JSON-array som innehåller ALLA uppgifter (befintliga + eventuellt nya). Behåll befintliga uppgifters id, title, description, deadline, priority och completed-status. Uppdatera bara assignedTo där det passar att lägga till den nya medlemmen. Nya uppgifter ska ha id som börjar med "task_new_".
+
+Format per uppgift:
+{
+  "id": "befintligt_id eller task_new_X",
+  "title": "...",
+  "description": "...",
+  "assignedTo": ["uid1", "uid2"],
+  "deadline": "YYYY-MM-DD",
+  "priority": "high" | "medium" | "low",
+  "completed": true/false
+}
+
+Den nya medlemmen MÅSTE tilldelas minst en uppgift. Svara på svenska.`;
+
+  const result = await model.generateContent(prompt);
+  const text = result.response.text().trim();
+
+  let jsonText = text;
+  if (jsonText.startsWith('```')) {
+    jsonText = jsonText.replace(/^```(?:json)?\n?/, '').replace(/\n?```$/, '');
+  }
+
+  const tasks: AITask[] = JSON.parse(jsonText);
+
+  return tasks.map((task) => ({
+    ...task,
+    assignedTo: Array.isArray(task.assignedTo) ? task.assignedTo : task.assignedTo ? [task.assignedTo] : [],
+  }));
+}
